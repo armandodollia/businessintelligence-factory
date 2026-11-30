@@ -19,6 +19,10 @@
  *   `audit:<class>` for the reviewer, one signal per (class, audited task) however often that task's
  *   review was audited; the `weak-review` outcome an audit miss writes is left out of the outcome
  *   signals so the same miss is not counted twice;
+ * - planted-defect misses (`plantMisses`, read directly like audit misses): `plant:<mutator>` for the
+ *   reviewer, one signal per (mutator, planted task); `noticed` counts as a miss (the defect passed). The
+ *   `weak-review` outcome a missed plant writes is on the plant run's own (tagged) Decision and is left out
+ *   of the outcome signals, so a miss is counted once;
  * - signals recorded by other packages (`recordLessonSignal`).
  *
  * Experiments and audits (ruling R3, applied to lessons at KS-8): by default every signal of an
@@ -41,6 +45,7 @@ import type { AgentRun, Role } from '../../types.js';
 import { descendants, rootOf } from '../../workspace/tree.js';
 import { listOutcomes } from '../outcomes.js';
 import { auditMisses } from '../reviewerAudit.js'; // wave-2 integration: audit misses feed lessons
+import { plantMisses } from '../plants/store.js'; // planted-defect audits: missed plants feed lessons
 import { issueRecurrence, listReviewIssues } from '../reviewIssues.js';
 import { experimentTaskIds, isTaggedDecision, taggedRunIds } from '../runTags.js'; // KS-8: ruling R3 for lessons
 import type { OutcomeLabel } from '../types.js';
@@ -48,7 +53,7 @@ import { LessonPrivacy } from './privacy.js';
 import { lessonRepos } from './store.js';
 import type { LessonSignalRecord } from './types.js';
 
-export type LessonSignalSource = 'review_issue' | 'outcome' | 'failure' | 'policy' | 'feedback' | 'rating' | 'knowledge' | 'audit' | 'recorded';
+export type LessonSignalSource = 'review_issue' | 'outcome' | 'failure' | 'policy' | 'feedback' | 'rating' | 'knowledge' | 'audit' | 'plant' | 'recorded';
 
 export type LessonSignal = {
   role: Role;
@@ -133,7 +138,7 @@ export function collectLessonSignals(
   const taggedTarget = (targetType: string, targetId: string) =>
     !opts.includeExperiments && targetType === 'decision' && isTaggedDecision(store, targetId);
   const isTagged = (s: { source: LessonSignalSource; agentRunId?: string; taskId?: string }) =>
-    s.source !== 'audit' && ((!!s.agentRunId && taggedRuns.has(s.agentRunId)) || (!!s.taskId && armTasks.has(s.taskId)));
+    s.source !== 'audit' && s.source !== 'plant' && ((!!s.agentRunId && taggedRuns.has(s.agentRunId)) || (!!s.taskId && armTasks.has(s.taskId)));
   // --- end KS-8 ---
   const idSet = new Set(ids);
   const out: LessonSignal[] = [];
@@ -176,6 +181,7 @@ export function collectLessonSignals(
   })) {
     if (!LESSON_OUTCOME_LABELS.has(o.label) || !o.role || !inWindow(o.createdAt, window)) continue;
     if (o.source === 'reviewer_audit') continue; // counted once, as an audit signal (below)
+    if (o.source === 'planted_defect') continue; // counted once, as a plant signal (below)
     push({
       role: o.role, category: `outcome:${o.label}`, source: 'outcome', refId: o.id, createdAt: o.createdAt,
       ...(o.taskId ? { taskId: o.taskId } : {}),
@@ -285,6 +291,21 @@ export function collectLessonSignals(
         ...(m.promptVersion ? { promptVersion: m.promptVersion } : {}),
       });
     }
+  }
+
+  // Planted-defect misses: one signal per (mutator, planted task), however often that task was planted.
+  const plantSeen = new Set<string>();
+  for (const m of plantMisses(store, { rootWorkspaceId, ...(window.since ? { since: window.since } : {}) })) {
+    if (!inWindow(m.createdAt, window)) continue;
+    const category = `plant:${m.mutator}`;
+    const key = `${category}\u0000${m.taskId}`;
+    if (plantSeen.has(key)) continue;
+    plantSeen.add(key);
+    push({
+      // The planted task is the evidence: a plant id stays in the plant tables (§3.8), never in a digest or proposal.
+      role: 'reviewer', category, taskId: m.taskId, source: 'plant', refId: m.taskId, createdAt: m.createdAt,
+      ...(m.promptVersion ? { promptVersion: m.promptVersion } : {}),
+    });
   }
 
   // Signals recorded by other packages.

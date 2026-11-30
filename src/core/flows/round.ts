@@ -32,12 +32,12 @@ import { AbortError } from '../events.js';
 import type { ExtraToolHandler } from '../harness/tools/handlers.js';
 import type { ToolInput, ToolName } from '../harness/tools/registry.js';
 import { estimateTokens } from '../knowledge/extract/normalize.js';
-import type { PromptRead } from '../knowledge/promptReads.js';
-import { itemIsUploadDerived } from '../knowledge/provenance.js';
+import { personaRead, type PromptRead } from '../knowledge/promptReads.js';
+import { expectedPiece, itemIsUploadDerived, type ServedPiece } from '../knowledge/provenance.js';
 import { fenceEvidence, redactServed, stripFences } from '../knowledge/trust.js';
 import { agentMdOf } from '../market/panel.js';
 import { panelSettings, seatOf, seatUnavailable } from '../market/panelSettings.js';
-import { promptTemplate, renderTemplate, withCalibration } from '../prompts/index.js';
+import { promptTemplate, promptVersion, renderTemplate, withCalibration } from '../prompts/index.js';
 import { recordPromptVersion } from '../prompts/store.js';
 import { recordHarnessDecision, runAgent, throwIfAborted, type PhaseRunner, type ResearchDeps } from '../research/deps.js';
 import { isOutputUsable } from '../research/outputs.js';
@@ -51,6 +51,7 @@ import { applyReviewChecks, flowChecks } from './checks.js';
 import { flowsSettings, type FlowsSettings } from './config.js';
 import { disagreedPairs, refreshOverrides } from './feedback.js';
 import { flowSteps, rankableFlows } from './flows.js';
+import { mismatchLabel } from './friction.js';
 import { nodeRanking, snapshotRankings } from './rankings.js';
 import { flowRepos } from './repos.js';
 import { reviewDigest } from './reviews.js';
@@ -93,7 +94,7 @@ const STOP_TEXT: Record<StopReason, string> = {
 };
 
 /** What a brief carries besides its text: the records shown, for the run's prompt read. */
-type Brief = { label: string; text: string; shown: RetrievalResultRef[]; uploadDerived: boolean };
+type Brief = { label: string; text: string; shown: RetrievalResultRef[]; uploadDerived: boolean; pieces: ServedPiece[] };
 
 /** `text` on one line, cut to `max` characters (after redaction, so no partial secret is left). */
 const cut = (text: string, max: number): string => {
@@ -132,7 +133,7 @@ function briefOf(store: Store, workspaceId: string, flow: Flow, detail: 'broad' 
     variant: flow.variant,
     goal: flow.goal,
     notable: flow.notable ?? '',
-    steps: steps.map((s) => ({ action: s.action, observation: s.observation, asked: s.asked, error: s.error ?? '' })),
+    steps: steps.map((s) => ({ action: s.action, observation: s.observation, asked: s.asked, error: s.error ?? '', expected: s.expected ?? '' })),
     answers,
     quotes: quotes.map((q) => q.quote),
   });
@@ -140,13 +141,23 @@ function briefOf(store: Store, workspaceId: string, flow: Flow, detail: 'broad' 
   const stepMax = STEP_TEXT_MAX[detail];
 
   const lines: string[] = [];
+  /** The expected texts shown (council round 16): each a piece of the sitting's prompt read. */
+  const pieces: ServedPiece[] = [];
   lines.push(`Flow: ${clean(red.name, 200)} (variant: ${clean(red.variant, 100)})`);
   lines.push(`Goal: ${clean(red.goal, 400)}`);
   lines.push(flow.reachedGoal ? 'Reached the goal: yes' : `Reached the goal: no (partial: stopped where ${STOP_TEXT[flow.stopReason ?? 'error']})`);
   lines.push(`Steps (${red.steps.length}):`);
   red.steps.forEach((s, i) => {
+    // Expected vs seen (review signals design §5.2): at `focused` every step with an expectation, at `broad` the misses only.
+    const { expectation, mismatch } = steps[i]!;
+    const shown = expectation !== undefined && (detail === 'focused' || expectation !== 'met');
     lines.push(`${i + 1}. Did: ${clean(s.action, stepMax)}`);
+    if (shown && s.expected) {
+      lines.push(`   Expected: ${clean(s.expected, stepMax)}`);
+      pieces.push(expectedPiece(flow.id, steps[i]!.seq));
+    }
     if (s.observation) lines.push(`   Saw: ${clean(s.observation, stepMax)}`);
+    if (shown && expectation !== 'met') lines.push(`   Not as expected: ${mismatchLabel(mismatch ?? 'other')}`);
     if (s.asked.length) lines.push(`   Asked for: ${s.asked.map((a) => clean(a, 100)).join(', ')}`);
     if (s.error) lines.push(`   Error: ${clean(s.error, stepMax)}`);
   });
@@ -176,7 +187,7 @@ function briefOf(store: Store, workspaceId: string, flow: Flow, detail: 'broad' 
   for (const q of digest.quotes) shown.push({ id: q.id, kind: 'review_mention' });
   for (const a of answers) for (const id of a.mentionRefs) shown.push({ id, kind: 'review_mention' });
   const unique = [...new Map(shown.map((x) => [x.id, x])).values()];
-  return { label: flow.id, text, shown: unique, uploadDerived: unique.some((x) => itemIsUploadDerived(store, x.id)) };
+  return { label: flow.id, text, shown: unique, uploadDerived: unique.some((x) => itemIsUploadDerived(store, x.id)), pieces };
 }
 
 /** What a persona is shown for one flow (spec §10.2): goal, steps, audience-dependent answers, notable, review digest. Never the checklist score. */
@@ -186,7 +197,7 @@ export function flowBrief(store: Store, workspaceId: string, flow: Flow, detail:
 }
 
 /** Deterministic shuffle (Fisher–Yates over a mulberry32 stream seeded from `seed`). */
-function shuffled<T>(items: T[], seed: string): T[] {
+export function shuffled<T>(items: T[], seed: string): T[] {
   let a = createHash('sha256').update(seed).digest().readUInt32LE(0);
   const next = () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -277,13 +288,21 @@ export const ROUND_ACTOR = 'flow_ranking';
 /** Not-narrowed items listed in the round's summary decision; the rest are counted. */
 export const ROUND_LIST_MAX = 100;
 
-/** One persona run over `flows`, asking `pairs`; stores what it submitted. Returns the verdicts stored. */
-async function judgeRun(j: Judge, stage: 'broad' | 'focused', flows: Flow[], pairs: Array<[string, string]>, attempt: number): Promise<number> {
-  const { deps, workspaceId, type, persona, model } = j;
-  const { store } = deps;
-  const systemPrompt = j.systemPrompt();
+/**
+ * The prompt of one persona run over `flows`, asking `pairs`: the template it is rendered from (the prompt
+ * version is of the system prompt and this) and the prompt read listing what it shows.
+ */
+function sittingPrompt(
+  store: Store,
+  workspaceId: string,
+  type: FlowType,
+  stage: 'broad' | 'focused',
+  flows: Flow[],
+  pairs: Array<[string, string]>,
+  settings: FlowsSettings,
+): { prompt: string; template: string; read: PromptRead } {
   const template = promptTemplate(stage === 'broad' ? 'flow_verdicts' : 'flow_verdict_pair');
-  const briefs = flows.map((f) => briefOf(store, workspaceId, f, stage, j.settings));
+  const briefs = flows.map((f) => briefOf(store, workspaceId, f, stage, settings));
   const flowsText = briefs.map((b) => `### Flow ${b.label}\n${fenceEvidence(b.label, b.text)}`).join('\n\n');
   // The definition may be agent-written (a proposed type) and echo third-party pages: fenced like the flows.
   const definition = fenceEvidence(type.id, cut(redactServed(store, workspaceId, type.definition), 1000));
@@ -293,19 +312,34 @@ async function judgeRun(j: Judge, stage: 'broad' | 'focused', flows: Flow[], pai
     flows: flowsText,
     pairs: pairs.map(([a, b]) => `- ${a} vs ${b}`).join('\n'),
   });
-  // promptVersion(system + template), with its exact text kept in the prompt store (as the panel).
-  const version = recordPromptVersion(store, 'persona', `${systemPrompt}\n${template}`);
   const read: PromptRead = {
     query: JSON.stringify({ flowType: type.key, stage, pairs: pairs.length }),
     scope: 'node',
     results: [...new Map(briefs.flatMap((b) => b.shown).map((x) => [x.id, x])).values()],
+    pieces: briefs.flatMap((b) => b.pieces),
     tokensReturned: estimateTokens(flowsText),
     uploadDerived: briefs.some((b) => b.uploadDerived),
   };
+  return { prompt, template, read };
+}
+
+/** The prompt reads of a sitting: the flows its prompt shows (`read`), and the persona whose agent.md is its system prompt. */
+function sittingReads(store: Store, read: PromptRead, persona: Persona, systemPrompt: string): PromptRead[] {
+  return [read, personaRead(store, persona, `flow sitting reader ${persona.id}`, systemPrompt)];
+}
+
+/** One persona run over `flows`, asking `pairs`; stores what it submitted. Returns the verdicts stored. */
+async function judgeRun(j: Judge, stage: 'broad' | 'focused', flows: Flow[], pairs: Array<[string, string]>, attempt: number): Promise<number> {
+  const { deps, workspaceId, type, persona, model } = j;
+  const { store } = deps;
+  const systemPrompt = j.systemPrompt();
+  const { prompt, template, read } = sittingPrompt(store, workspaceId, type, stage, flows, pairs, j.settings);
+  // promptVersion(system + template), with its exact text kept in the prompt store (as the panel).
+  const version = recordPromptVersion(store, 'persona', `${systemPrompt}\n${template}`);
   throwIfAborted(deps.signal);
   const outcome = await runAgent(deps, {
     kind: 'work', role: 'persona', workspaceId, round: 1, attempt, prompt, systemPrompt, model, needsBrowser: false,
-    promptVersion: version, promptReads: [read], ...(j.effort !== undefined ? { effort: j.effort } : {}),
+    promptVersion: version, promptReads: sittingReads(store, read, persona, systemPrompt), ...(j.effort !== undefined ? { effort: j.effort } : {}),
   });
   stampPersona(store, outcome.agentRunId, persona, type.id);
   throwIfAborted(deps.signal);
@@ -351,7 +385,7 @@ function recordJobFailure(j: Judge, stage: 'broad' | 'focused', err: unknown, pa
 async function broadStage(j: Judge, flows: Flow[]): Promise<void> {
   const { deps, workspaceId, type, persona, settings, report } = j;
   const byId = new Map(flows.map((f) => [f.id, f]));
-  const order = shuffled(flows.map((f) => f.id), persona.id);
+  const order = broadOrder(flows, persona);
   const missing = () => missingPairs(deps.store, workspaceId, type.id, persona, order);
   try {
     for (let attempt = 1; attempt <= BROAD_ATTEMPTS; attempt++) {
@@ -417,6 +451,68 @@ async function settle(deps: ResearchDeps, jobs: Array<Promise<void>>): Promise<v
   if (failed) throw failed.reason; // a bug, not a failed run: jobs catch those themselves
 }
 
+/**
+ * The model a persona judges flows on. Persona panel configured: the seat it has in the panel (persona panel
+ * design §2), whatever `flows.model` says, and on no other (`unavailable`: why that seat cannot be started).
+ * Otherwise `flows.model`, else `roles.persona`.
+ */
+function judgeSeat(config: ResearchDeps['config'], personas: Persona[], persona: Persona): Pick<Judge, 'model' | 'effort' | 'unavailable'> {
+  const panel = panelSettings(config);
+  if (!panel) return { model: flowsSettings(config).model ?? config.roles.persona };
+  const { index, seat } = seatOf(panel, personas, persona);
+  const why = seatUnavailable(config, seat);
+  return {
+    model: { provider: seat.provider, model: seat.model },
+    ...(seat.effort !== undefined ? { effort: seat.effort } : {}),
+    ...(why !== undefined ? { unavailable: `persona '${persona.slug}' is unavailable on seat ${index} (${seat.provider}/${seat.model}): ${why}` } : {}),
+  };
+}
+
+/** The order a persona is shown the flows in at stage 1: shuffled by `seed`, by default the persona id (stable across rounds). */
+function broadOrder(flows: Flow[], persona: Pick<Persona, 'id'>, seed: string = persona.id): string[] {
+  return shuffled(flows.map((f) => f.id), seed);
+}
+
+export type BroadSitting = {
+  prompt: string;
+  systemPrompt: string;
+  flowIds: string[];
+  pairs: Array<[string, string]>;
+  model: ModelRef;
+  effort?: string;
+  /** Why the persona's seat cannot be started (persona panel configured). */
+  unavailable?: string;
+  promptVersion: string;
+  promptReads: PromptRead[];
+};
+
+/**
+ * The stage-1 sittings of `persona` over the rankable flows of `flowTypeId` in its node, asking every pair
+ * (flip detection, design 2026-11-26-review-signals-design.md §6.2): the prompts the round builds, with the
+ * flows in the order of `seed` (default the persona id, as in the round). Writes nothing (a persona whose
+ * agent.md file is missing gets it compiled, as in the round).
+ */
+export function broadSittingInput(deps: ResearchDeps, persona: Persona, flowTypeId: string, opts: { seed?: string } = {}): BroadSitting[] {
+  const { store, config } = deps;
+  const workspaceId = persona.workspaceId;
+  const type = flowRepos(store).flowTypes.get(flowTypeId);
+  if (!type) throw new Error(`flow type '${flowTypeId}' not found`);
+  const settings = flowsSettings(config);
+  const flows = rankableFlows(store, workspaceId, flowTypeId);
+  const byId = new Map(flows.map((f) => [f.id, f]));
+  const order = broadOrder(flows, persona, opts.seed);
+  const pairs = order.flatMap((x, i) => order.slice(i + 1).map((y): [string, string] => (x < y ? [x, y] : [y, x])));
+  const systemPrompt = withCalibration(agentMdOf(deps, persona), 'persona', calibrationScope(store, config, workspaceId));
+  const seat = judgeSeat(config, segmentPersonas(store, workspaceId).filter(isOutputUsable), persona);
+  return sittings(order, pairs, settings.maxFlowsPerSitting).map((sitting) => {
+    const { prompt, template, read } = sittingPrompt(store, workspaceId, type, 'broad', sitting.flowIds.map((id) => byId.get(id)!), sitting.pairs, settings);
+    return {
+      prompt, systemPrompt, flowIds: sitting.flowIds, pairs: sitting.pairs, ...seat, promptVersion: promptVersion(`${systemPrompt}\n${template}`),
+      promptReads: sittingReads(store, read, persona, systemPrompt),
+    };
+  });
+}
+
 /** Runs the ranking round for the node (see the module doc). */
 export async function runFlowRanking(workspaceId: string, deps: ResearchDeps): Promise<RoundReport> {
   const { store, config } = deps;
@@ -437,21 +533,8 @@ export async function runFlowRanking(workspaceId: string, deps: ResearchDeps): P
     if (text === undefined) systemPrompts.set(p.id, (text = withCalibration(agentMdOf(deps, p), 'persona', scope)));
     return text;
   };
-  // Persona panel configured: a persona judges flows on the seat it has in the panel (persona panel design §2),
-  // whatever `flows.model` says, and on no other.
-  const panel = panelSettings(config);
-  const seatFor = (persona: Persona): Pick<Judge, 'model' | 'effort' | 'unavailable'> => {
-    if (!panel) return { model };
-    const { index, seat } = seatOf(panel, personas, persona);
-    const why = seatUnavailable(config, seat);
-    return {
-      model: { provider: seat.provider, model: seat.model },
-      ...(seat.effort !== undefined ? { effort: seat.effort } : {}),
-      ...(why !== undefined ? { unavailable: `persona '${persona.slug}' is unavailable on seat ${index} (${seat.provider}/${seat.model}): ${why}` } : {}),
-    };
-  };
   const judge = (type: FlowType, persona: Persona): Judge => ({
-    deps, workspaceId, type, persona, systemPrompt: () => systemPromptOf(persona), ...seatFor(persona), settings, report,
+    deps, workspaceId, type, persona, systemPrompt: () => systemPromptOf(persona), ...judgeSeat(config, personas, persona), settings, report,
   });
 
   // Stage 1 per flow type: broad sittings, personas concurrently.

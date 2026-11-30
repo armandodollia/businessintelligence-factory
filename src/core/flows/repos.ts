@@ -1,5 +1,5 @@
 /**
- * Flow records and flow ranking (migration 22) repositories, kept out of `createRepos` like
+ * Flow records and flow ranking (migration 22; step expectations: migration 33) repositories, kept out of `createRepos` like
  * `usageRepos`. `flowRepos(store)` is memoized per database connection.
  */
 import type { DatabaseSync } from 'node:sqlite';
@@ -50,7 +50,7 @@ export const flowSpecs = {
     keys: ['flowId', 'seq'],
     fields: {
       flowId: 'text', seq: 'int', action: 'text', observation: 'text', asked: 'json', error: 'text', artifactId: 'text',
-      pageUrl: 'text',
+      pageUrl: 'text', expected: 'text', expectation: 'text', mismatch: 'text',
     },
   } satisfies LinkSpec<FlowStep>,
   flowChecks: {

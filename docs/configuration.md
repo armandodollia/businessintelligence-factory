@@ -229,6 +229,21 @@ Reviewer audits (see [learning.md](learning.md#reviewer-audits)).
 | `model` | auditor model; used when it differs from the original reviewer's model | the first model of another enabled provider, else another model of the same provider |
 | `n` | tasks re-reviewed per audit when the caller gives no number (1–50) | 5 |
 
+### `plants`
+
+Planted-defect audits (see [learning.md](learning.md#planted-defect-audits)). All optional.
+
+| Key | Meaning | Default |
+|---|---|---|
+| `enabled` | run the week's plants with the weekly retro | `true` |
+| `runsPerWeek` | reviewer runs per business per week (a council plant uses one per blocking member) | 4 |
+| `maxCostUsdPerWeek` | stop the week's plants once their recorded cost reaches this | 1 |
+| `itemTypes` | outputs that may carry a plant: `finding`, `recommendation`, `flow`, `persona` | all four |
+| `mutators` | defects to plant: `figure`, `unsupported`, `wrong_citation`, `wrong_subject`, `overgeneralize`, `drop_qualifier`, `wrong_quote` | all seven |
+
+With `lessons.enabled: false` or the retro switched off there are no weekly plants. No plant runs once
+the business has spent 90% of a configured `budgets.workspace` (or pipeline) cap.
+
 ### `experiments`
 
 | Key | Meaning | Default |

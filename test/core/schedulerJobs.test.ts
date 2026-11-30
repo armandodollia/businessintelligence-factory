@@ -25,7 +25,7 @@ describe('one scheduler mechanism for non-pipeline jobs', () => {
       config: (c) => (c.lessons = { retro: { cron: '* * * * *' } }),
       pick: (r) => (r.kind === 'work' ? submitWork() : r.kind === 'review' || r.kind === 'audit' ? review(9) : undefined),
     });
-    expect(builtInJobSources(s.deps).map((x) => x.name)).toEqual(['reviewer-audit', 'retro']);
+    expect(builtInJobSources(s.deps).map((x) => x.name)).toEqual(['reviewer-audit', 'retro', 'evidence-flags']);
     const root = createWorkspace(s.store, { name: 'Acme', sector: 'saas' });
     await runTaskWithReview(addTask(s.store, { workspaceId: root.id }), s.deps);
     createAuditSchedule(s.store, { workspaceId: root.id, cron: '* * * * *', n: 1 });

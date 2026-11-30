@@ -10,6 +10,20 @@ const STRENGTH_PREFIX = ['', 'Important: ', 'Critical, this keeps recurring: '];
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * Planted-defect audits: one reviewer rule per mutator (`plant:<mutator>`), written from the mutator name
+ * only, never from a plant (design 2026-11-26-review-signals-design.md §3.6).
+ */
+const PLANT_RULES: Record<string, string> = {
+  figure: 'before you pass work, check every number, price and date in it against the copy it cites. Planted checks found changed figures you passed',
+  unsupported: 'before you pass work, check that every assertion is backed by the evidence it cites. Planted checks found added claims with no support that you passed',
+  wrong_citation: 'before you pass work, open each cited id and check that it says what the output claims. Planted checks found wrong citations you passed',
+  wrong_subject: 'before you pass work, check that each fact is about the company or competitor its evidence names. Planted checks found facts given to the wrong subject that you passed',
+  overgeneralize: 'before you pass work, check that words like all, always and never are what the evidence says, not a widening of some, often or may. Planted checks found overgeneralized claims you passed',
+  drop_qualifier: 'before you pass work, check that qualifiers in the evidence (up to, about, for annual plans, in a region) are kept. Planted checks found dropped qualifiers you passed',
+  wrong_quote: 'before you pass work, compare every quotation word for word with the copy it comes from. Planted checks found altered quotes you passed',
+};
+
 /** The instruction for a category (without strength prefix or count). */
 function instruction(category: string, role: Role): string {
   const [area, a, b] = category.split(':');
@@ -57,6 +71,8 @@ function instruction(category: string, role: Role): string {
         default:
           return `before you pass work, look for the ${a ?? 'kind of'} issues that independent re-reviews keep finding in work you passed`;
       }
+    case 'plant': // planted-defect audits: a reviewer passed work with a planted defect (role reviewer)
+      return PLANT_RULES[a ?? ''] ?? 'before you pass work, check each claim against the copy it cites; planted checks found defects you passed';
     case 'failure':
       return a === 'timeout'
         ? 'keep making progress and call your submit tool before you stop; long silent pauses end the run'
@@ -113,6 +129,8 @@ function evidencePhrase(category: string, tasks: number): string {
       return `this outcome occurred in ${n}`;
     case 'audit':
       return `an audit on another model failed work you passed in ${n}`;
+    case 'plant':
+      return `in ${n}`;
     case 'failure':
       return `runs failed this way in ${n}`;
     case 'policy':
@@ -143,6 +161,8 @@ export function categoryLabel(category: string): string {
       return `outcome: ${a}`;
     case 'audit':
       return `reviewer audit misses: ${a}`;
+    case 'plant':
+      return `planted defects missed: ${a}`;
     case 'failure':
       return `run failures: ${a}`;
     case 'policy':

@@ -15,7 +15,17 @@
  *   current one of its variant.
  * - Knowledge store: each flow belongs to a `flow` entity named "<subject>: <flow type> (<variant>)",
  *   linked from the subject with `has_flow` (source: the flow version) in the same transaction.
- * - Step text, name, goal and notes are third-party text: stored redacted and fence-stripped.
+ * - Step text, name, goal and notes are third-party text: stored redacted and fence-stripped. So is a
+ *   step's `expected` text (review signals design §5.1), which with `expectation` and `mismatch` is the
+ *   walker's prediction, not the flow: it is not in `stepsHash`, and a confirming walk only fills the
+ *   expectations the confirmed version's steps lack.
+ * - A confirming walk of a version another task verified (review signals council rounds 10 and 11, correctness/F24)
+ *   is provisional until the walk's task verifies: its confirmation (`confirmCount`, `lastConfirmedAt`, `isPrimary`;
+ *   `flow_task_confirms`, migration 39) and its expectation fills (`flow_task_fills`, migration 43, per walk, so
+ *   another walk keeps its own; the walk's `save_flow` result reads them) reach the version only when it verifies,
+ *   the first verified walk's fill per step (`settleFlowConfirms`). A replayed call of a requeued walk stages its
+ *   confirmation again. A version the walk owns, or one nobody verified (the walk takes it over), follows the walk's
+ *   task anyway and is confirmed and filled at once.
  *
  * Import cycle note: `research/outputs.ts` imports `applyFlowStatus` from here and this module
  * imports `isOutputUsable` from there. Both are function declarations used at call time only, so
@@ -38,9 +48,19 @@ import { knowledgeRepos, newId } from '../store/repos.js';
 import type { Entity, Task } from '../types.js';
 import { flowTypeByKey } from './catalog.js';
 import { flowRepos } from './repos.js';
-import type { Flow, FlowStep, StopReason } from './types.js';
+import { EXPECTATIONS, MISMATCH_KINDS, type Expectation, type Flow, type FlowStep, type MismatchKind, type StopReason } from './types.js';
 
-export type FlowStepInput = { action: string; observation: string; asked?: string[]; error?: string; artifactId?: string; pageUrl?: string };
+export type FlowStepInput = {
+  action: string;
+  observation: string;
+  asked?: string[];
+  error?: string;
+  artifactId?: string;
+  pageUrl?: string;
+  expected?: string;
+  expectation?: Expectation;
+  mismatch?: MismatchKind;
+};
 export type SaveFlowInput = {
   subject: EntityRef;
   flowTypeKey: string;
@@ -56,7 +76,9 @@ export type SaveFlowInput = {
   relation?: 'new' | { replaces: string } | { confirms: string };
 };
 export type SaveFlowResult =
-  | { saved: true; flow: Flow; relation: 'new' | 'replaced' | 'confirmed' }
+  | { saved: true; flow: Flow; relation: 'new' | 'replaced'; expectationsAdded?: never }
+  /** `expectationsAdded`: the steps (seq) of the confirmed version whose missing expectations this save filled; absent when none. */
+  | { saved: true; flow: Flow; relation: 'confirmed'; expectationsAdded?: number[] }
   | { saved: false; reason: 'exists'; existing: Array<{ id: string; variant: string; version: number; steps: number; sameSteps: boolean }> };
 export type FlowCtx = { workspaceId: string; taskId?: string; taskRound?: number; runId?: string; agentRunId?: string };
 
@@ -75,17 +97,192 @@ export const FLOW_SUBJECT_KINDS: readonly EntityKind[] = ['company', 'competitor
 
 const norm = (s: string | undefined) => titleKey(normalizeText(s ?? ''));
 
-/** sha256 over the normalized step sequence: per step, in order, its action, what it asked (sorted) and its error. */
+/** sha256 over the normalized step sequence: per step, in order, its action, what it asked (sorted) and its error (never its expectation, R21). */
 export function stepsHash(steps: FlowStepInput[]): string {
   const seq = steps.map((s) => [norm(s.action), (s.asked ?? []).map(norm).sort(), norm(s.error)]);
   return createHash('sha256').update(JSON.stringify(seq)).digest('hex');
 }
 
-/** The steps of a flow version, in order. */
-export function flowSteps(store: Store, flowId: string): FlowStep[] {
-  return flowRepos(store)
+/**
+ * A step's expectation fields, checked (spec §5.1): `expected` and `expectation` go together, `mismatch`
+ * comes with `partly` / `not_met` and never with `met`. `expected` is the cleaned text ('' = none).
+ * Throws `FlowInputError` with what to send.
+ */
+function expectationOf(n: number, expected: string, expectation: unknown, mismatch: unknown): Pick<FlowStepInput, 'expected' | 'expectation' | 'mismatch'> {
+  const kinds = MISMATCH_KINDS.join(', ');
+  if (expectation !== undefined && !EXPECTATIONS.includes(expectation as Expectation)) {
+    throw new FlowInputError(`step ${n} expectation '${String(expectation)}' is not known: send met, partly or not_met`);
+  }
+  if (mismatch !== undefined && !MISMATCH_KINDS.includes(mismatch as MismatchKind)) {
+    throw new FlowInputError(`step ${n} mismatch '${String(mismatch)}' is not known: send one of ${kinds}`);
+  }
+  if (!expected && expectation === undefined) {
+    if (mismatch !== undefined) {
+      throw new FlowInputError(`step ${n} has a mismatch without \`expected\` and \`expectation\`: send all three, or leave mismatch out`);
+    }
+    return {};
+  }
+  if (!expected) {
+    throw new FlowInputError(
+      `step ${n} has an expectation without \`expected\`: send \`expected\` (what a first-time user would expect to see after this action) with it, or leave both out`,
+    );
+  }
+  if (expectation === undefined) {
+    throw new FlowInputError(`step ${n} has expected text without \`expectation\`: send expectation, one of met, partly or not_met`);
+  }
+  if (expectation === 'met') {
+    if (mismatch !== undefined) throw new FlowInputError(`step ${n} expectation is met: leave \`mismatch\` out (it is only for partly or not_met)`);
+    return { expected, expectation };
+  }
+  if (mismatch === undefined) throw new FlowInputError(`step ${n} expectation is ${String(expectation)}: send \`mismatch\`, one of ${kinds}`);
+  return { expected, expectation: expectation as Expectation, mismatch: mismatch as MismatchKind };
+}
+
+/** Who writes a step's expected text: the run and task (council round 11, privacy/F1; `flow_steps.expected_run_id`, `expected_task_id`). */
+type ExpectedWriter = { agentRunId?: string | undefined; taskId?: string | undefined };
+
+/** Records `writer` as who wrote the expected text of the steps `seqs` of `flowId` (all its steps with expected text when absent). */
+function recordExpectedWriter(store: Store, flowId: string, writer: ExpectedWriter, seqs?: number[]): void {
+  const set = 'UPDATE flow_steps SET expected_run_id = ?, expected_task_id = ? WHERE flow_id = ? AND expected IS NOT NULL';
+  if (seqs === undefined) {
+    store.db.prepare(set).run(writer.agentRunId ?? null, writer.taskId ?? null, flowId);
+    return;
+  }
+  const one = store.db.prepare(`${set} AND seq = ?`);
+  for (const seq of seqs) one.run(writer.agentRunId ?? null, writer.taskId ?? null, flowId, seq);
+}
+
+/**
+ * Writes the expectations of `steps` (the confirming call's, aligned by position) onto the stored steps
+ * of `flowId` that have none (spec §5.1, R25); stored ones are kept. Returns the filled steps' seqs.
+ * The filled steps name their writer (`recordExpectedWriter`), whose upload exposure is judged when the text is read.
+ */
+function fillExpectations(store: Store, flowId: string, steps: FlowStepInput[], writer: ExpectedWriter): number[] {
+  const filled: number[] = [];
+  const update = store.db.prepare('UPDATE flow_steps SET expected = ?, expectation = ?, mismatch = ? WHERE flow_id = ? AND seq = ? AND expectation IS NULL');
+  for (const stored of flowSteps(store, flowId)) {
+    const given = steps[stored.seq - 1];
+    if (stored.expectation !== undefined || !given?.expectation || given.expected === undefined) continue;
+    if (Number(update.run(given.expected, given.expectation, given.mismatch ?? null, flowId, stored.seq).changes) > 0) filled.push(stored.seq);
+  }
+  recordExpectedWriter(store, flowId, writer, filled);
+  return filled;
+}
+
+/**
+ * The task whose confirmation of version `f` is provisional (council round 10, correctness/F24): the owning task of the
+ * save when `f` is verified and saved by another task. A version the task owns, or one that is not verified (the task
+ * takes it over), follows the task's own status, so nothing about it is provisional.
+ */
+function provisionalOwner(store: Store, ctx: FlowCtx, f: Flow): Task | undefined {
+  const task = ctx.taskId ? store.tasks.get(ctx.taskId) : undefined;
+  if (!task || task.workspaceId !== ctx.workspaceId) return undefined;
+  return f.status === 'verified' && f.taskId !== task.id ? task : undefined;
+}
+
+/** Records a provisional confirmation of `flowId` by `taskId`, with the walk's primary choice (migration 39). */
+function stageConfirm(store: Store, taskId: string, flowId: string, c: { at: string; primary: boolean }): void {
+  store.db
+    .prepare(
+      `INSERT INTO flow_task_confirms (task_id, flow_id, confirms, confirmed_at, is_primary) VALUES (?, ?, 1, ?, ?)
+       ON CONFLICT (task_id, flow_id) DO UPDATE SET confirms = confirms + 1, confirmed_at = excluded.confirmed_at, is_primary = excluded.is_primary`,
+    )
+    .run(taskId, flowId, c.at, Number(c.primary));
+}
+
+/**
+ * Whether a replayed confirmation of current version `f` by the walk of `ctx` can be in place (council rounds 13 to 15,
+ * correctness/F24): a provisional one staged and waiting, or one the replay can stage now (the walk's task has not
+ * ended), or, for a version it owns or took over, the version itself (its confirmation counted at once). Asked before
+ * the replay writes anything: a replay answered otherwise is refused and writes nothing (round 15). The caller has
+ * checked that `f` is current (`sameRelation`).
+ */
+export function replayCanConfirm(store: Store, ctx: FlowCtx, f: Flow): boolean {
+  const provisional = provisionalOwner(store, ctx, f);
+  return provisional ? hasStagedConfirm(store, provisional.id, f.id) || !TASK_ENDED.has(provisional.status) : true;
+}
+
+/** Whether `taskId` has a provisional confirmation of `flowId` waiting (one a requeue cleared has none). */
+const hasStagedConfirm = (store: Store, taskId: string, flowId: string): boolean =>
+  store.db.prepare('SELECT 1 FROM flow_task_confirms WHERE task_id = ? AND flow_id = ? AND confirms > 0').get(taskId, flowId) !== undefined;
+
+/**
+ * Keeps the expectations of `steps` (aligned by position) that the stored steps of `flowId` lack as the provisional
+ * fills of walk `taskId` (council round 11, correctness/F24; migration 43): one row per step and walk, never on the
+ * version's steps, so another walk keeps its own. Returns the seqs staged now (a step the walk staged before is kept).
+ */
+function stageFills(store: Store, taskId: string, flowId: string, steps: FlowStepInput[], agentRunId: string | undefined): number[] {
+  const staged: number[] = [];
+  const now = new Date().toISOString();
+  const insert = store.db.prepare(
+    'INSERT OR IGNORE INTO flow_task_fills (task_id, flow_id, seq, expected, expectation, mismatch, agent_run_id, filled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  for (const stored of flowSteps(store, flowId)) {
+    const given = steps[stored.seq - 1];
+    if (stored.expectation !== undefined || !given?.expectation || given.expected === undefined) continue;
+    if (Number(insert.run(taskId, flowId, stored.seq, given.expected, given.expectation, given.mismatch ?? null, agentRunId ?? null, now).changes) > 0) {
+      staged.push(stored.seq);
+    }
+  }
+  return staged;
+}
+
+type StagedFill = { flow_id: string; seq: number; expected: string; expectation: Expectation; mismatch: MismatchKind | null; agent_run_id: string | null };
+
+/** The provisional fills of walk `taskId` (of one flow when `flowId` is given), in step order. */
+function stagedFills(store: Store, taskId: string, flowId?: string): StagedFill[] {
+  const sql = 'SELECT flow_id, seq, expected, expectation, mismatch, agent_run_id FROM flow_task_fills WHERE task_id = ?';
+  return (flowId === undefined ? store.db.prepare(`${sql} ORDER BY flow_id, seq`).all(taskId) : store.db.prepare(`${sql} AND flow_id = ? ORDER BY seq`).all(taskId, flowId)) as StagedFill[];
+}
+
+/**
+ * Settles the provisional confirmations of a task that ended or went back to the queue (council rounds 10 and 11,
+ * correctness/F24; called by `applyFlowStatus`, `retireExperimentOutputs` and `requeueTask`, in their transaction).
+ * Verified: the task's fills go onto the steps that still have no expectation (the first verified walk wins a step),
+ * each confirmation counts (`confirmCount`, `lastConfirmedAt`), and the walk's primary choice applies to a version that
+ * is still current. Otherwise nothing of it reaches the version. Either way the task's rows are deleted, and no other
+ * walk's.
+ */
+export function settleFlowConfirms(store: Store, taskId: string, verified: boolean): void {
+  if (verified) {
+    const fill = store.db.prepare(
+      'UPDATE flow_steps SET expected = ?, expectation = ?, mismatch = ?, expected_run_id = ?, expected_task_id = ? WHERE flow_id = ? AND seq = ? AND expectation IS NULL',
+    );
+    for (const f of stagedFills(store, taskId)) fill.run(f.expected, f.expectation, f.mismatch, f.agent_run_id, taskId, f.flow_id, f.seq);
+    const rows = store.db.prepare('SELECT flow_id, confirms, confirmed_at, is_primary FROM flow_task_confirms WHERE task_id = ?').all(taskId) as Array<{
+      flow_id: string; confirms: number; confirmed_at: string | null; is_primary: number | null;
+    }>;
+    const r = flowRepos(store);
+    for (const row of rows) {
+      const f = r.flows.get(row.flow_id);
+      if (!f || !row.confirms) continue;
+      const at = row.confirmed_at ?? new Date().toISOString();
+      const patch: Partial<Flow> = { confirmCount: f.confirmCount + row.confirms, lastConfirmedAt: f.lastConfirmedAt && f.lastConfirmedAt > at ? f.lastConfirmedAt : at };
+      const live = f.lifecycle === 'current' && f.status !== 'superseded';
+      if (live && row.is_primary !== null) patch.isPrimary = row.is_primary === 1;
+      const flow = r.flows.update(f.id, patch);
+      if (live && flow.isPrimary) clearOtherPrimaries(store, flow);
+    }
+  }
+  store.db.prepare('DELETE FROM flow_task_fills WHERE task_id = ?').run(taskId);
+  store.db.prepare('DELETE FROM flow_task_confirms WHERE task_id = ?').run(taskId);
+}
+
+/**
+ * The steps of a flow version, in order. With `taskId`: as that walk reads them, its provisional fills (council round
+ * 11, correctness/F24) on the steps that have no expectation; nobody else reads them.
+ */
+export function flowSteps(store: Store, flowId: string, taskId?: string): FlowStep[] {
+  const steps = flowRepos(store)
     .flowSteps.list({ flowId })
     .sort((a, b) => a.seq - b.seq);
+  if (taskId === undefined) return steps;
+  const fills = new Map(stagedFills(store, taskId, flowId).map((f) => [f.seq, f]));
+  return steps.map((s) => {
+    const f = fills.get(s.seq);
+    if (!f || s.expectation !== undefined) return s;
+    return { ...s, expected: f.expected, expectation: f.expectation, ...(f.mismatch !== null ? { mismatch: f.mismatch } : {}) };
+  });
 }
 
 /** Current versions of a subject's flows of one type (every variant), except superseded ones. */
@@ -132,6 +329,66 @@ export function resolveSubject(store: Store, scope: KnowledgeScope, ref: EntityR
 }
 
 /**
+ * The steps of a save as they are stored (spec §8.2, review signals §5.1): the tree's identity secrets redacted,
+ * fences stripped, at least one and at most `MAX_FLOW_STEPS`, each step's expectation fields checked
+ * (`expectationOf`), each screenshot an artifact of this business tree (council round 14, correctness/F26). The one
+ * check of a save's steps: `saveFlow` and a replayed `save_flow` call both use it. Throws `FlowInputError`.
+ */
+export function checkedSteps(store: Store, workspaceId: string, input: FlowStepInput[]): FlowStepInput[] {
+  const scope = scopeFor(store, workspaceId);
+  for (const s of Array.isArray(input) ? input : []) {
+    if (s?.artifactId === undefined) continue;
+    const a = store.artifacts.get(s.artifactId);
+    if (!a || !inTree(scope, a.workspaceId)) throw new FlowInputError(`artifact '${s.artifactId}' not found in this business tree`);
+  }
+  const red = redactServed(store, workspaceId, input);
+  const clean = (s: unknown) => (typeof s === 'string' ? stripFences(s).trim() : '');
+  const optional = (s: unknown) => clean(s) || undefined;
+  if (!Array.isArray(red) || red.length === 0) throw new FlowInputError('a flow needs at least one step');
+  if (red.length > MAX_FLOW_STEPS) throw new FlowInputError(`a flow has at most ${MAX_FLOW_STEPS} steps (got ${red.length})`);
+  return red.map((s, i) => {
+    const action = clean(s.action);
+    if (!action) throw new FlowInputError(`step ${i + 1} action is required`);
+    const step: FlowStepInput = { action, observation: clean(s.observation), asked: (s.asked ?? []).map(clean).filter((a) => a !== '') };
+    const error = optional(s.error);
+    const pageUrl = optional(s.pageUrl);
+    const artifactId = input[i]!.artifactId; // an id, kept as given
+    Object.assign(step, expectationOf(i + 1, clean(s.expected), input[i]!.expectation, input[i]!.mismatch));
+    if (error !== undefined) step.error = error;
+    if (pageUrl !== undefined) step.pageUrl = pageUrl;
+    if (artifactId !== undefined) step.artifactId = artifactId;
+    return step;
+  });
+}
+
+const TASK_ENDED: ReadonlySet<string> = new Set(['verified', 'unverified', 'failed', 'superseded']);
+
+/**
+ * A `save_flow` call sent again (the same steps, `stepsHash`) by the run or task that saved or confirmed `flowId`:
+ * its expectations fill the ones the version's steps lack, as a confirming walk's do (spec §5.1), with that walk's
+ * upload exposure, provisionally when the version is another task's verified one. `confirmed`: the call it replays
+ * confirmed the version, with this primary choice; when the walk's task is still at work and has no provisional
+ * confirmation of it (a requeue cleared it, council round 11, correctness/F24), the confirmation is staged again, so
+ * the retry of a requeued walk confirms as its first attempt did. Nothing when the version is no longer current (the
+ * task's own candidate, which a replayed `{ replaces }` answers with, counts as current until it is superseded);
+ * nothing is filled when its steps no longer line up. Returns the filled (or staged) steps' seqs.
+ */
+export function fillExpectationsOnReplay(store: Store, ctx: FlowCtx, flowId: string, steps: FlowStepInput[], confirmed?: { primary: boolean }): number[] {
+  const f = flowRepos(store).flows.get(flowId);
+  // The task's own candidate (a replayed `{ replaces }` save; council round 17, gemini/G3) is filled like a current version.
+  const ownCandidate = f?.lifecycle === 'candidate' && ctx.taskId !== undefined && f.taskId === ctx.taskId;
+  if (!f || f.status === 'superseded' || (f.lifecycle !== 'current' && !ownCandidate)) return [];
+  return store.transaction(() => {
+    const provisional = provisionalOwner(store, ctx, f);
+    if (provisional && confirmed && !TASK_ENDED.has(provisional.status) && !hasStagedConfirm(store, provisional.id, f.id)) {
+      stageConfirm(store, provisional.id, f.id, { at: new Date().toISOString(), primary: confirmed.primary });
+    }
+    if (f.stepsHash !== stepsHash(steps)) return [];
+    return provisional ? stageFills(store, provisional.id, f.id, steps, ctx.agentRunId) : fillExpectations(store, flowId, steps, ctx);
+  });
+}
+
+/**
  * Saves a walked flow (spec §8.2–§8.4), all in one transaction. With no `relation` (or `'new'`): no
  * current version of the variant → a new current version; a current one with equal `stepsHash` →
  * confirmed; otherwise nothing is saved and every current variant of the subject and type is listed
@@ -154,8 +411,6 @@ export function saveFlow(store: Store, ctx: FlowCtx, input: SaveFlowInput): Save
   const variantKey = titleKey(variant);
   const name = required(red.name, 'name');
   const goal = required(red.goal, 'goal');
-  if (!Array.isArray(red.steps) || red.steps.length === 0) throw new FlowInputError('a flow needs at least one step');
-  if (red.steps.length > MAX_FLOW_STEPS) throw new FlowInputError(`a flow has at most ${MAX_FLOW_STEPS} steps (got ${red.steps.length})`);
   let stopReason: StopReason | undefined;
   if (input.reachedGoal) {
     if (input.stopReason !== undefined) throw new FlowInputError('stopReason is only for a flow whose goal was not reached (reachedGoal: false)');
@@ -165,20 +420,7 @@ export function saveFlow(store: Store, ctx: FlowCtx, input: SaveFlowInput): Save
     }
     stopReason = input.stopReason;
   }
-  const steps: FlowStepInput[] = red.steps.map((s, i) => {
-    const step: FlowStepInput = {
-      action: required(s.action, `step ${i + 1} action`),
-      observation: clean(s.observation),
-      asked: (s.asked ?? []).map(clean).filter((a) => a !== ''),
-    };
-    const error = optional(s.error);
-    const pageUrl = optional(s.pageUrl);
-    const artifactId = input.steps[i]!.artifactId; // an id, kept as given
-    if (error !== undefined) step.error = error;
-    if (pageUrl !== undefined) step.pageUrl = pageUrl;
-    if (artifactId !== undefined) step.artifactId = artifactId;
-    return step;
-  });
+  const steps = checkedSteps(store, ctx.workspaceId, input.steps);
   const hash = stepsHash(steps);
   const notable = optional(red.notable);
   const entryUrl = optional(red.entryUrl);
@@ -188,11 +430,6 @@ export function saveFlow(store: Store, ctx: FlowCtx, input: SaveFlowInput): Save
     if (!type) throw new FlowInputError(`unknown flow type '${input.flowTypeKey}'; read the flow catalog or propose the type first`);
     if (type.status !== 'active' && type.status !== 'proposed') {
       throw new FlowInputError(`flow type '${type.key}' was ${type.status} by the user and takes no flows; use another type`);
-    }
-    for (const s of steps) {
-      if (s.artifactId === undefined) continue;
-      const a = store.artifacts.get(s.artifactId);
-      if (!a || !inTree(scope, a.workspaceId)) throw new FlowInputError(`artifact '${s.artifactId}' not found in this business tree`);
     }
     const subject = resolveSubject(store, scope, input.subject, ctx);
 
@@ -226,13 +463,23 @@ export function saveFlow(store: Store, ctx: FlowCtx, input: SaveFlowInput): Save
     };
 
     const confirm = (f: Flow): SaveFlowResult => {
+      // A version verified by another task keeps its owner and status, and this walk's confirmation and fills are
+      // provisional until the walk verifies (council rounds 10 and 11, correctness/F24): its fills are kept per walk.
+      const provisional = provisionalOwner(store, ctx, f);
+      // The walker's expectations fill the version's missing ones only when the steps line up (same hash).
+      const fill = () => (provisional ? stageFills(store, provisional.id, f.id, steps, ctx.agentRunId) : fillExpectations(store, f.id, steps, ctx));
+      const added = f.stepsHash === hash ? fill() : [];
+      const result = (flow: Flow): SaveFlowResult => ({ saved: true, flow, relation: 'confirmed', ...(added.length ? { expectationsAdded: added } : {}) });
+      if (provisional) {
+        stageConfirm(store, provisional.id, f.id, { at: now, primary: input.primary === true });
+        return result(r.flows.get(f.id)!);
+      }
+      // Re-submitted by its own task (marks the round), or taken over from a task that did not verify it.
       const patch: Partial<Flow> = { lastConfirmedAt: now, confirmCount: f.confirmCount + 1, isPrimary: input.primary === true };
-      // Re-submitted by its own task (marks the round), or taken over from a task that did not verify
-      // it; a version verified by another task keeps its owner and status.
-      if (owner && (f.taskId === owner.id || f.status !== 'verified')) Object.assign(patch, tracking);
+      if (owner) Object.assign(patch, tracking);
       const flow = r.flows.update(f.id, patch);
       if (flow.isPrimary) clearOtherPrimaries(store, flow);
-      return { saved: true, flow, relation: 'confirmed' };
+      return result(flow);
     };
 
     const insert = (lifecycle: 'current' | 'candidate', replaces: Flow | undefined): Flow => {
@@ -274,7 +521,14 @@ export function saveFlow(store: Store, ctx: FlowCtx, input: SaveFlowInput): Save
       if (replaces) flow.replacesId = replaces.id;
       if (ctx.runId !== undefined) flow.runId = ctx.runId;
       r.flows.insert(flow);
-      steps.forEach((s, i) => r.flowSteps.insert({ flowId: id, seq: i + 1, action: s.action, observation: s.observation, asked: s.asked ?? [], error: s.error, artifactId: s.artifactId, pageUrl: s.pageUrl }));
+      steps.forEach((s, i) =>
+        r.flowSteps.insert({
+          flowId: id, seq: i + 1, action: s.action, observation: s.observation, asked: s.asked ?? [], error: s.error, artifactId: s.artifactId,
+          pageUrl: s.pageUrl, expected: s.expected, expectation: s.expectation, mismatch: s.mismatch,
+        }),
+      );
+      // The steps' expected text is this walk's own: its writer is judged for upload exposure when the text is read (§8).
+      recordExpectedWriter(store, id, ctx);
       addRelation(store, scope, { from: subject.id, type: 'has_flow', to: entity.id, sourceKind: 'flow', sourceId: id });
       const saved = r.flows.get(id)!;
       if (lifecycle === 'current' && saved.isPrimary) clearOtherPrimaries(store, saved);
@@ -306,9 +560,12 @@ export function saveFlow(store: Store, ctx: FlowCtx, input: SaveFlowInput): Save
  * task ends `verified`, each of its verified candidate versions becomes `current` and every other
  * current version of its variant (the one it replaces, or one promoted since) becomes `replaced`; a
  * primary candidate takes the primary flag from the subject's other variants. Any other outcome leaves
- * candidates as they are, so the prior version stays current.
+ * candidates as they are, so the prior version stays current. The task's provisional confirmations settle first
+ * (`settleFlowConfirms`). A candidate only an attempt the task's requeue abandoned saved is no current output of the
+ * task, so `applyTaskStatus` superseded it before this runs and it is never promoted (round 14, `abandonedSave`).
  */
 export function applyFlowStatus(store: Store, task: Task, status: TaskOutcome): void {
+  settleFlowConfirms(store, task.id, status === 'verified');
   if (status !== 'verified') return;
   const r = flowRepos(store);
   for (const f of r.flows.list({ taskId: task.id })) {
@@ -437,6 +694,16 @@ export function rankableFlows(store: Store, workspaceId: string, flowTypeId: str
   if (opts.allVariants) return usable;
   const primaries = primaryIds(usable);
   return usable.filter((f) => primaries.has(f.id));
+}
+
+/**
+ * Ids of every flow a node's Flows page ranks (`rankableFlows`, every variant, every flow type of the tree that is
+ * not merged or rejected). A flow is shown by every node whose subjects it walks, whichever node saved it. A read.
+ */
+export function flowIdsShownAt(store: Store, workspaceId: string): Set<string> {
+  const root = scopeFor(store, workspaceId).rootId;
+  const types = flowRepos(store).flowTypes.list({ rootWorkspaceId: root }).filter((t) => t.status !== 'merged' && t.status !== 'rejected');
+  return new Set(types.flatMap((t) => rankableFlows(store, workspaceId, t.id, { allVariants: true }).map((f) => f.id)));
 }
 
 /**

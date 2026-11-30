@@ -1,11 +1,13 @@
 import type { Store } from '../store/db.js';
 import { applyObservations } from '../knowledge/facts.js'; // KS-2
 // Flow records: `flows.ts` imports `isOutputUsable` from here; both sides use the other only at call time.
-import { applyFlowStatus } from '../flows/flows.js';
+import { applyFlowStatus, settleFlowConfirms } from '../flows/flows.js';
 import { flowRepos } from '../flows/repos.js';
 import type { Flow } from '../flows/types.js';
 import { decisionTags } from '../learning/runTags.js'; // learning loop WP-F
 import { councilReviewOf, isCouncilMemberRun } from '../council/store.js'; // review council
+import { holdForResumedReview, restoreResaves, savesToHold } from './resaves.js'; // review signals: what a task's save overwrote
+import { abandonedAttempts, abandonedSave } from './decisionsInEffect.js'; // review signals: what a requeue abandoned
 import type { Competitor, Finding, OutputStatus, Persona, Recommendation, SymptomHypothesis, Task } from '../types.js';
 
 /**
@@ -20,6 +22,10 @@ import type { Competitor, Finding, OutputStatus, Persona, Recommendation, Sympto
  * corrected to `$20`, or a round-1 finding dropped without replacement. A revision that saves
  * nothing keeps earlier outputs only by citing their ids in its resubmitted deliverable (the revise
  * prompt lists them and states this rule).
+ *
+ * A requeue at a worker step runs the step again from the start (review signals council round 14 follow-up): a save of
+ * the round that only the abandoned attempt made (`abandonedSave`) is not re-saved in that round, so it is current only
+ * when the deliverable cites it. A requeue at the review step abandons nothing.
  */
 
 /** Final statuses a task hands to its outputs. */
@@ -78,21 +84,35 @@ export function citedOutputIds(result: unknown): Set<string> {
 
 /**
  * Ids of the task's current outputs: (re-)saved in its final submitted round
- * (`task.submittedRound`; before any submission: the latest round with outputs), or cited by id in
- * its submitted deliverable. Outputs without a recorded round (created before migration 11/13) are
+ * (`task.submittedRound`; before any submission: the latest round with outputs) by an attempt no requeue abandoned,
+ * or cited by id in its submitted deliverable. Outputs without a recorded round (created before migration 11/13) are
  * always current. Superseded outputs are never current.
  */
 export function currentOutputIds(store: Store, task: Task, outputs: TaskOutputs = taskOutputs(store, task)): Set<string> {
   const all = allOutputs(outputs);
+  const current = isCurrentOutput(task, all, abandonedSave(store, task.id));
+  return new Set(all.filter(current).map((o) => o.id));
+}
+
+/** An output as `isCurrentOutput` reads it. */
+export type OutputRound = { id: string; taskRound?: number | undefined; status?: OutputStatus | undefined };
+
+/**
+ * The rule of `currentOutputIds` for one output of the task, given every output the task saved (`all`, for the
+ * latest round with outputs before any submission) and its saves only an abandoned attempt made (`abandoned`,
+ * `abandonedSave`). Also used for a save of the task another task saved over since (`restoreResaves`), which is no
+ * longer among the task's outputs.
+ */
+export function isCurrentOutput(
+  task: Pick<Task, 'submittedRound' | 'result'>,
+  all: readonly OutputRound[],
+  abandoned: (o: OutputRound) => boolean,
+): (o: OutputRound) => boolean {
   const rounds = all.map((o) => o.taskRound).filter((r): r is number => typeof r === 'number');
   const submitted = task.submittedRound ?? (rounds.length ? Math.max(...rounds) : undefined);
   const cited = citedOutputIds(task.result);
-  return new Set(
-    all
-      .filter((o) => o.status !== 'superseded')
-      .filter((o) => o.taskRound === undefined || o.taskRound === submitted || cited.has(o.id))
-      .map((o) => o.id),
-  );
+  const saved = (o: OutputRound) => o.taskRound === undefined || (o.taskRound === submitted && !abandoned(o));
+  return (o) => o.status !== 'superseded' && (saved(o) || cited.has(o.id));
 }
 
 /**
@@ -114,6 +134,37 @@ export function applyTaskStatus(store: Store, task: Task, status: TaskOutcome): 
   // Knowledge store KS-2: the task's fact observations (create / confirm / replace / retract) are
   // applied, rejected or superseded with the same outcome, in the same transaction (design §7.2).
   applyObservations(store, task, status, { cited: citedOutputIds(task.result) });
+  // A persona or competitor the task saved over another task's and did not verify gets its row (and files) back. A
+  // save of the task another task saved over since takes the status it would have had here (council round 10, F22).
+  const all = allOutputs(outputs);
+  const abandoned = abandonedSave(store, task.id);
+  restoreResaves(store, task, { endedAs: (o) => (isCurrentOutput(task, [...all, o], abandoned)(o) ? status : 'superseded') });
+}
+
+/**
+ * Puts a task back in the queue (research stopped, a restart, a task resumed without a live run): it resumes at its
+ * step. What it saved over other tasks' personas and competitors gets its last verified state back first (review
+ * signals council round 7, correctness/F22), so no shared row holds the save of a task that may not run again. At a
+ * worker step the step runs again from the start, so the attempt is abandoned (migration 49 records the requeue,
+ * `research/decisionsInEffect.ts`) and a confirming walk's provisional fills go too (council round 10, F24); at the
+ * review step the review resumes over what the worker saved, so they stay for its end to settle (round 14 follow-up),
+ * and the persona and competitor saves put back are held to be saved again when it resumes (round 15, F22,
+ * `reapplyHeldSaves`).
+ * The one way a task goes back to `queued`; run inside the caller's transaction (its own otherwise).
+ */
+export function requeueTask(store: Store, task: Pick<Task, 'id'>): Task {
+  return store.transaction(() => {
+    const held = savesToHold(store, task.id);
+    restoreResaves(store, task, { all: true });
+    const before = abandonedAttempts(store, task.id);
+    const queued = store.tasks.update(task.id, { status: 'queued' });
+    // A worker step's attempt is abandoned: its saves are put back and not held. It has no holds to drop either: a
+    // review-step requeue's holds go when the review resumes (`reapplyHeldSaves`) or the task ends, and a task is
+    // requeued only after `runTaskWithReview` started it again (council round 16, test-value/F70).
+    if (abandonedAttempts(store, task.id) > before) settleFlowConfirms(store, task.id, false);
+    else holdForResumedReview(store, task.id, held); // the review resumes over these saves (council round 15, F22)
+    return queued;
+  });
 }
 
 // --- learning loop WP-F: experiment arm tasks ----------------------------------------------------
@@ -132,6 +183,8 @@ export function retireExperimentOutputs(store: Store, task: Task): void {
   for (const h of outputs.hypotheses) store.symptomHypotheses.update(h.id, { status: 'superseded' });
   for (const f of outputs.flows) flowRepos(store).flows.update(f.id, { status: 'superseded' });
   applyObservations(store, task, 'failed', { cited: new Set() });
+  settleFlowConfirms(store, task.id, false);
+  restoreResaves(store, task, { all: true, endedAs: () => 'superseded' });
 }
 // --- end WP-F ------------------------------------------------------------------------------------
 

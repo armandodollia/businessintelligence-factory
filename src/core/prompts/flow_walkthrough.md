@@ -19,9 +19,15 @@ company and the competitors, each with an `id`. Assign each flow you listed to o
   you will save, for example `sign_up:email`, so two variants never share a key), `step` set to the
   step number (1 for the first step) and a `description` of what matters on screen (labels, fields,
   prices, messages, errors).
+- Before each action, write in your notes what a first-time user from this business's audience would
+  expect to see next, in one or two sentences. Write it before you act, never after: an expectation
+  written once you have seen the result is worthless.
 - For every step, note what you did, what you observed as a result, what the step asked the user for
   (fields, permissions, commitments such as a card, a phone number, a contract or a sales call), the
-  page address and any error met, word for word.
+  page address and any error met, word for word. Then compare what you saw with what you expected:
+  `met`, `partly` or `not_met`, and when it was not met, how it differed: `asked_more` (asked for more
+  than expected), `extra_step`, `cost_or_plan` (a price, plan or commitment not expected),
+  `missing_option`, `different_result`, `error` or `other`.
 - Stop where the action policy says: at payment entry, and before any action that needs approval
   unless the user approved it. Also stop when a step needs what you cannot provide and the user could
   not help (`request_user_action`): a phone number, an identity check, a captcha. A flow that stops
@@ -41,7 +47,8 @@ default or most prominent option), `false` on the others.
 - `flow_type_key`, `name`, `goal` (what the user is trying to get done), `entry_url`,
   `reached_goal`, `stop_reason` when the goal was not reached.
 - `steps`: in order, each with `action`, `observation`, `asked` (a list), `error`, `artifact_id`
-  (the step's screenshot) and `page_url`.
+  (the step's screenshot) and `page_url`, and with `expected` (what you wrote before acting),
+  `expectation` and, when the expectation was `partly` or `not_met`, `mismatch`.
 - `notable`: anything else notable that the checklists do not ask (unscored, but read by people).
 
 When the subject already has a current flow of that type and variant with other steps, nothing is
@@ -58,6 +65,9 @@ the step numbers it rests on (`steps`) and a short `note` when it helps:
   were none); for `one_of` items one of the listed options; for `recorded` items a short text or a
   number; `null` when the item does not apply to this flow.
 - Answer only what the steps you walked show. Items answered from reviews are not yours to answer.
+- `save_flow` also returns the steps that were not as expected (`friction`). Cite those steps in the
+  answers they bear on, for example a step that `asked_more` in "asks only for what the next step
+  needs".
 A refused answer refuses the whole call: fix it and send the batch again.
 
 ### 6. Deliver

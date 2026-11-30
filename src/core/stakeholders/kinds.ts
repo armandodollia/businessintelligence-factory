@@ -6,6 +6,23 @@
  */
 import type { Persona, TaskType } from '../types.js';
 
+/**
+ * What a run's prompt is built from, as far as internal stakeholder text goes: the personas whose text it holds (a
+ * profile, an agent.md as its system prompt, their reads, the user's reactions to them) and how many of the user's
+ * statements about stakeholders it shows. Every runner that builds a prompt from personas passes it to `runAgent`.
+ */
+export type PromptSources = { personas?: ReadonlyArray<Pick<Persona, 'kind'>>; statements?: number };
+
+/**
+ * Whether a prompt built from `sources` holds internal stakeholder text, so its run is internal before it starts
+ * (migration 35: every Decision of it is internal). A stakeholder persona's text, reads and the user's reactions
+ * and statements about it are internal (stakeholder design §9, §11), whatever its subject: any stakeholder
+ * persona, or any statement, makes the run internal. Segment personas do not.
+ */
+export function promptHoldsInternal(sources: PromptSources | undefined): boolean {
+  return !!sources && ((sources.statements ?? 0) > 0 || (sources.personas ?? []).some((p) => p.kind === 'stakeholder'));
+}
+
 /** A former colleague: a stakeholder persona with a leaving date (at a competitor, or parked). */
 export function isFormerColleague(p: Pick<Persona, 'kind' | 'leftAt'>): boolean {
   return p.kind === 'stakeholder' && !!p.leftAt;

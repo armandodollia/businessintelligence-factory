@@ -32,6 +32,13 @@ and start the server. For every configuration key, see [configuration.md](config
 | `npm test` / `npm run typecheck` | tests (vitest) and type checks |
 | `npm run smoke` | real-CLI smoke test (spends a little real model usage) |
 
+Tests keep their temporary files in one folder per run, `<system temp>/bif-test-<pid>-<time>/`: the run points
+`TMPDIR`, `TMP` and `TEMP` at it before any test file starts, each test file works in a folder of its own inside
+it that is removed when the file is done, and the run's folder is removed at the end, after printing what the run
+used (`[bif test temp] ...`). Nothing outside that folder is removed and links are never followed
+(`test/tempRoot.ts`). A test that needs a temporary folder makes it under `os.tmpdir()`, never a fixed path. A run
+killed before its end leaves its `bif-test-*` folder behind; delete it by hand.
+
 Environment overrides for `npm start`:
 
 | Variable | Overrides |

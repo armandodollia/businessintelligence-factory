@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { artifactIdsIn } from '../../evidence/artifactIds.js';
 import { z } from 'zod';
 import type { BifConfig } from '../../config/schema.js';
 import { AbortError, type EventBus } from '../../events.js';
@@ -29,7 +30,9 @@ import { knowledgeRead, type KnowledgeReadInput, type KnowledgeReadTool } from '
 import type { ReviewSlice } from '../../knowledge/readCommon.js';
 // knowledge store KS-6: use linkage (retrieval_uses) after every successful citing save
 import { recordToolUses } from '../../knowledge/uses.js';
+import { noteResave } from '../../research/decisionsInEffect.js'; // review signals: a retry's re-save is its own
 import { ROLE_TOOLS, TOOL_NAMES, toolInputSchemas, type IssueClass, type ToolInput, type ToolName } from './registry.js';
+import { isPlantRun, overlayOf, plantOfRun } from '../../learning/plants/store.js'; // planted-defect audits
 
 export type ToolResult =
   | {
@@ -44,7 +47,27 @@ export type ToolResult =
     }
   | { ok: false; error: string };
 
-export type ToolCallOptions = { signal?: AbortSignal };
+export type ToolCallOptions = {
+  signal?: AbortSignal;
+  /**
+   * Set by the dispatcher for a run that writes nothing but its own records (a plant run, review signals design
+   * §3.8 rule 1): a read that would write on first use (seed a catalog, make an entity) writes nothing.
+   */
+  readOnly?: boolean;
+};
+
+/**
+ * The tools a read-only run may call (`runIsReadOnly`), and what each writes: `own` only the run's own Decision,
+ * `read` only the reads and denials the run logs (with `readOnly` set). Any other tool is refused for such a run,
+ * so a tool that writes elsewhere and is later given to reviewers is refused to plant runs until it is listed here.
+ */
+export const READ_ONLY_RUN_TOOLS: Readonly<Partial<Record<ToolName, 'own' | 'read'>>> = {
+  log_decision: 'own', submit_review: 'own', expand: 'read', read_artifact: 'read', read_flow_catalog: 'read',
+};
+
+/** Whether a run writes nothing but its own records: a plant run (review signals design §3.8 rule 1). */
+export const runIsReadOnly = (store: Store, ctx: Pick<RunContext, 'role' | 'agentRunId'>): boolean =>
+  ctx.role === 'reviewer' && isPlantRun(store, ctx.agentRunId);
 
 /**
  * Handler for a tool implemented outside this section. Receives the zod-validated input
@@ -165,7 +188,11 @@ export function createToolHandlers(deps: ToolHandlerDeps): HandleTool {
         slice = reviewSlice({ store, config: deps.config }, task);
       } else slice = { ids: new Set(), artifactIds: new Set() };
     }
-    const r = knowledgeRead({ store, config: deps.config, events, files: artifacts, ...(slice ? { slice } : {}) }, ctx, tool, input);
+    // Planted-defect audits (design 2026-11-26-review-signals-design.md §3.3): a plant run reads the
+    // planted item's own fields as planted. Its slice is the task's, computed without the overlay.
+    const plant = ctx.role === 'reviewer' ? plantOfRun(store, ctx.agentRunId) : undefined;
+    const overlay = plant ? overlayOf(plant) : undefined;
+    const r = knowledgeRead({ store, config: deps.config, events, files: artifacts, ...(slice ? { slice } : {}), ...(overlay ? { overlay } : {}) }, ctx, tool, input);
     if (!r.ok) return fail(r.error);
     return r.images ? { ok: true, data: r.data, images: r.images } : okData(r.data);
   }
@@ -378,12 +405,18 @@ export function createToolHandlers(deps: ToolHandlerDeps): HandleTool {
         const judgmentChanged =
           JSON.stringify(dup.criteria) !== JSON.stringify(input.criteria) || dup.subject !== input.subject;
         if (!judgmentChanged && evidence.length === dup.evidence.length) {
-          if (dup.taskRound !== task.round) store.findings.update(dup.id, { taskRound: task.round });
+          store.transaction(() => {
+            if (dup.taskRound !== task.round) store.findings.update(dup.id, { taskRound: task.round });
+            noteResave(store, ctx, dup.id); // a retry's re-save is its own (review signals round 14 follow-up)
+          });
           return okData({ findingId: dup.id, duplicate: true, entityId });
         }
         const d = store.transaction(() => {
           store.findings.update(dup.id, { evidence, criteria: input.criteria, subject: input.subject, taskRound: task.round });
-          if (!judgmentChanged) return undefined;
+          if (!judgmentChanged) {
+            noteResave(store, ctx, dup.id);
+            return undefined;
+          }
           return recordDecision(
             ctx,
             'score',
@@ -524,9 +557,12 @@ export function createToolHandlers(deps: ToolHandlerDeps): HandleTool {
     };
 
     if (!(TOOL_NAMES as readonly string[]).includes(name)) return announce(fail(`unknown tool '${String(name)}'`));
-    if (!ROLE_TOOLS[ctx.role].includes(name)) {
+    // A read-only run (a plant run) calls only the tools that write nothing but its own records.
+    const readOnly = runIsReadOnly(store, ctx);
+    if (!ROLE_TOOLS[ctx.role].includes(name) || (readOnly && !READ_ONLY_RUN_TOOLS[name])) {
       return announce(fail(`tool '${name}' is not available to role '${ctx.role}'`));
     }
+    if (readOnly) opts = { ...opts, readOnly: true };
     // Stakeholder personas (design §7, task 6 fix round 2): a run of a private task (own stakeholder
     // research) cannot ask the user anything and may store only stakeholders.
     const privateTask = taskOf(ctx);
@@ -630,14 +666,7 @@ export function resolveUserRequest(
   return request;
 }
 
-const ARTIFACT_ID = /\bart_[0-9A-Z]{26}\b/g;
-
-/** Artifact ids mentioned anywhere in `value` (JSON-serialized). */
-export function artifactIdsIn(value: unknown): string[] {
-  if (value === undefined) return [];
-  const text = typeof value === 'string' ? value : JSON.stringify(value);
-  return [...new Set(text.match(ARTIFACT_ID) ?? [])];
-}
+export { artifactIdsIn };
 
 /**
  * Evidence provenance of a task deliverable: the evidence of the task's findings plus every

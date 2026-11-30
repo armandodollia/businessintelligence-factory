@@ -10,10 +10,14 @@
  *   rests on is such an output or a record citing one (the export's rule, `exportExclusion()`).
  * The check is computed when the example is built (never stored), exactly as the export does.
  *
+ * Evidence-changed flags: a flag id is blocked when its chain served upload-derived text (`flagServesUpload`), so
+ * the reason of an action on it is not quoted (review signals council round 6, privacy/F10).
+ *
  * Stakeholder personas (design §7): an id of withheld research (an own-stakeholder task of a node that
  * still has a hidden stakeholder, one of its runs, or a Decision of such a run) is blocked the same way,
  * so its review issues and audit misses are counted but never quoted.
  */
+import { flagRepo, flagServesUpload } from '../../evidenceFlags/store.js';
 import { servedLine } from '../../knowledge/texts.js';
 import { exportExclusion } from '../../scoring/export.js';
 import { withholding, type Withholding } from '../../stakeholders/withheld.js';
@@ -46,6 +50,11 @@ export class LessonPrivacy {
   blocked(id: string | undefined): boolean {
     if (!id) return false;
     if (this.withheld(id)) return true;
+    // An evidence-changed flag: what its chain served (`flagServesUpload`, the export's rule over every link).
+    if (id.startsWith('evf_')) {
+      const flag = flagRepo(this.store).get(id);
+      return !!flag && flagServesUpload(this.store, flag, (x) => this.exc.has(x));
+    }
     return this.exc.runExposed(id) || this.exc.has(id) || (id.startsWith('tsk_') && this.exc.taskCitesExposedOutput(id) !== undefined);
   }
 

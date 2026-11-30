@@ -517,6 +517,25 @@ describe('export', () => {
     expect(all.join('\n')).toContain('LOGMARK');
   });
 
+  it('a combine run is internal before it starts: an export taken while it runs leaves out what it logged', async () => {
+    const t = followSetup(opened);
+    await followed(t, t.gone);
+    const during: string[] = [];
+    // The run logs a decision, an export is taken, then the run dies before any mark of its own.
+    t.state.pick = (r) =>
+      r.role !== 'retro'
+        ? undefined
+        : async (tc) => {
+            await tc.call('log_decision', { what: 'LOGMARK weighed the press release lightly', why: 'it is favourable to its subject', confidence: 0.6 });
+            during.push(exportTrainingData('ws_a', t), exportTrainingData('ws_a', t, true));
+            throw new Error('the process died');
+          };
+    await runCombine('ws_a', t.deps);
+    expect(during).toHaveLength(2);
+    expect(during[1]).toContain('LOGMARK');
+    expect(during[0]).not.toContain('LOGMARK');
+  });
+
   it('the skipped-offline record is internal too', async () => {
     const t = followSetup(opened, (c) => {
       codexOnly(c);

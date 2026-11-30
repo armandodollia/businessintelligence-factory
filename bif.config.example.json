@@ -79,5 +79,12 @@
   "scoring": { "personaWeight": 0, "weights": {} },
   "server": { "port": 4317 },
   "dataDir": "data",
-  "user": { "id": "local-user" }
+  "user": { "id": "local-user" },
+  "plants": {
+    "enabled": true,
+    "runsPerWeek": 4,
+    "maxCostUsdPerWeek": 1.0,
+    "itemTypes": ["finding", "recommendation", "flow", "persona"],
+    "mutators": ["figure", "unsupported", "wrong_citation", "wrong_subject", "overgeneralize", "drop_qualifier", "wrong_quote"]
+  }
 }

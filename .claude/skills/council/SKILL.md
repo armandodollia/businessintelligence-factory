@@ -30,16 +30,21 @@ tool, see "Reviewing research output" at the end.
 
 ## Seating (orchestrator)
 
-- Seat the members the request names (name, lens, model or CLI, blocking or not). With nothing named:
-  one member per lens of the table below (`ui` only when a page changed), `rewrite` non-blocking, the
-  others blocking, on flagship models of three different providers where the session has them, at
-  high effort. A small branch can sit fewer; say in the report which lenses were left out.
-- Settings, unless the request says otherwise: `rounds` 3, pass score 9, `blockOn` `any`.
-- Spread the council over models and CLIs. Members on one model share its blind spots.
-- Never seat Claude Fable as a member (the owner's rule, 2026-11-16). Use Opus, Sonnet or a model of
-  another CLI for that seat.
-- A Codex seat runs GPT Sol (`gpt-6.1-sol`) at high effort (the owner's rule, 2026-11-16), unless
-  the request names another model.
+- Seat the members the request names (name, lens, model, blocking or not), within the seating rules
+  below. With nothing named: one member per lens of the table below (`ui` only when a page changed),
+  `rewrite` non-blocking, the others blocking, at high effort. A small branch can sit fewer; say in
+  the report which lenses were left out.
+- Settings, unless the request says otherwise: pass score 9, `blockOn` `any`. There is no round
+  limit: rounds go on until the council passes (see "Rounds").
+- **Seating rules** (the owner's rules, 2026-11-27). A member sits on one of two models and on no
+  other, whatever the request names:
+  - **Claude Opus 5.5 or newer**, as a subagent with a model override;
+  - **GPT Sol 6.2 or newer** (`gpt-6.2-sol`) through the Codex CLI, at high effort.
+
+  Never Claude Fable, never Claude Sonnet, and never a member through OpenCode.
+- Spread the council over both models. Members on one model share its blind spots.
+- Members stay independent. Never open a discussion room (council intercom) for them, and never pass
+  one member's output to another.
 - Start every member in parallel. Each gets: the branch and its base, the plan task and the spec
   section, its lens, the round number, this file's path, and from round 2 the list described under
   "Rounds". Never: another member's output, your own opinion of the code, or what you expect it to find.
@@ -52,22 +57,15 @@ tool, see "Reviewing research output" at the end.
 
 Use what the session has.
 
-- **Subagents on different models.** One fresh subagent per member with a model override (not a fork:
-  a fork inherits your context and is not independent). The brief is the whole context it gets.
-- **Codex CLI**, when `command -v codex` finds it. Non-interactive, read-only, prompt on stdin, last
-  message to a file:
+- **Claude Opus subagents.** One fresh subagent per member with a model override to Claude Opus 5.5
+  or newer (not a fork: a fork inherits your context and is not independent). The brief is the whole
+  context it gets.
+- **Codex CLI**, when `command -v codex` finds it. GPT Sol 6.2 or newer, high effort,
+  non-interactive, read-only, prompt on stdin, last message to a file:
 
   ```sh
-  codex exec -s read-only -C "$REPO" -m gpt-6.1-sol -c model_reasoning_effort="high" \
+  codex exec -s read-only -C "$REPO" -m gpt-6.2-sol -c model_reasoning_effort="high" \
     -o "$OUT/$MEMBER.md" - < "$OUT/$MEMBER.prompt.md"
-  ```
-
-- **OpenCode CLI**, when `command -v opencode` finds it. Non-interactive, with its read-only `plan`
-  agent (`opencode models` lists the models, `opencode agent list` the agents):
-
-  ```sh
-  opencode run --agent plan --dir "$REPO" -m "$PROVIDER/$MODEL" --variant high \
-    "$(cat "$OUT/$MEMBER.prompt.md")" > "$OUT/$MEMBER.md"
   ```
 
 - **Unavailable.** A member whose CLI is not installed, whose model cannot be started, or whose run
@@ -75,9 +73,9 @@ Use what the session has.
   Never give its seat to another model. The round goes on with the others and the report says the
   council was partial. With no blocking member left there is no round: stop and tell the owner.
 
-The flags are as printed by `codex exec --help` (codex-cli 0.169.0) and `opencode run --help`
-(1.2.27); `model_reasoning_effort` is the configuration key BIF's Codex adapter passes with `-c`.
-Check `--help` again after a CLI upgrade. `$OUT` is a scratch directory outside the repository.
+The flags are as printed by `codex exec --help` (codex-cli 0.170.0); `model_reasoning_effort` is the
+configuration key BIF's Codex adapter passes with `-c`. Check `--help` again after a CLI upgrade.
+`$OUT` is a scratch directory outside the repository.
 
 ## What every member must know
 
@@ -97,7 +95,8 @@ Check `--help` again after a CLI upgrade. `$OUT` is a scratch directory outside 
    breaks, the command you ran and its output). A suspicion you cannot show is a question: put it in
    `followUps` as a question. A score below the pass score needs at least one `blocking` or `major`
    finding, and counts only when one of your findings is upheld in the merge.
-5. **Work alone.** One review. No subagents, no edits, no commits, no reading of other reviews.
+5. **Work alone.** One review. No subagents, no edits, no commits, no reading of other reviews, no
+   discussion with other members.
 
 ## Lenses
 
@@ -174,8 +173,9 @@ End with exactly one line:
 - One review by the whole council is one round. A fresh review after fixes is a new round.
 - **Pass**: every blocking member is at or above the pass score, and no blocking finding stands (a
   `blocking` or `major` finding upheld in the merge).
-- At most `rounds` rounds. At the limit, stop: report what still stands to the owner. Do not start
-  another round on your own.
+- Keep running fix-and-review rounds until the council passes. There is no round limit. The only
+  other stops are a finding you cannot fix (see "Disputes") and no blocking member left (see
+  "Unavailable").
 - Members are new runs each round and remember nothing. From round 2 each member's brief lists the
   upheld findings of earlier rounds with their ids and what was done: fixed (the commit), or disputed
   (the reason). A member that sees one still standing lists it again under the same id and says what
@@ -183,7 +183,8 @@ End with exactly one line:
 - **Disputes.** You may answer a finding with evidence instead of a fix, because you hold it to be a
   nit or outside the task. The member then rules: `accepted`, or `reasserted` with new evidence.
   Raised again with nothing new to say (the earlier finding repeated), it does not block. A finding
-  reasserted twice can no longer be disputed: fix it or take it to the owner.
+  reasserted twice can no longer be disputed: fix it. If you cannot fix it, stop and report it to the
+  owner with what was tried.
 - From round 2, a `major` finding no member raised in an earlier round is advice and does not block.
   A new `blocking` finding still blocks.
 
@@ -222,10 +223,10 @@ Rounds: 2 · Pass score: 9 · Result: passed
 
 | Member (lens, model) | Round 1 | Round 2 |
 | --- | --- | --- |
-| correctness (claude opus) | 7/10 | 9/10 |
-| acceptance (codex) | 8/10 | 10/10 |
-| privacy (opencode) | unavailable | unavailable |
-| rewrite (claude sonnet, non-blocking) | not waited for | 9/10 |
+| correctness (claude opus 5.5) | 7/10 | 9/10 |
+| acceptance (codex gpt-6.2-sol) | 8/10 | 10/10 |
+| privacy (codex gpt-6.2-sol) | unavailable | unavailable |
+| rewrite (claude opus 5.5, non-blocking) | not waited for | 9/10 |
 ```
 
 Write `no score` when a member gave none, `unavailable` when it could not be started, and

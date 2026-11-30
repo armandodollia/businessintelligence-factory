@@ -284,7 +284,7 @@ export function saveStakeholderHandler(opts: MarketToolOptions): ExtraToolHandle
         createdAt: new Date().toISOString(),
       };
       store.decisions.insert(decision);
-      // Written inside the transaction: a failed write rolls the row and decision back.
+      // Staged here (a failed write rolls the row and decision back), in place once they commit.
       writeAgentMd(store, persona);
       return { persona, decision };
     });

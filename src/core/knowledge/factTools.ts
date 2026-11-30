@@ -18,6 +18,7 @@ import type { ArtifactStore } from '../evidence/artifacts.js';
 import type { RunContext } from '../harness/tokens.js';
 import type { ToolResult } from '../harness/tools/handlers.js';
 import type { ToolInput } from '../harness/tools/registry.js';
+import { noteResave } from '../research/decisionsInEffect.js';
 import type { Store } from '../store/db.js';
 import { knowledgeRepos, newId } from '../store/repos.js';
 import type { Decision, FindingEvidence, Finding, Task, TextChunk } from '../types.js';
@@ -251,10 +252,14 @@ export function observeFact(
   const prior = repo.list({ taskId: task.id, findingId, kind }).find((o) => o.workspaceId === ctx.workspaceId);
   if (prior) {
     if (prior.status === 'pending') {
-      repo.update(prior.id, {
-        evidence: [...new Set([...prior.evidence, ...evidence])],
-        taskRound: task.round,
-        ...(opts.reason !== undefined ? { reason: opts.reason } : {}),
+      store.transaction(() => {
+        repo.update(prior.id, {
+          evidence: [...new Set([...prior.evidence, ...evidence])],
+          taskRound: task.round,
+          ...(opts.reason !== undefined ? { reason: opts.reason } : {}),
+        });
+        // A retry's repeat is its own observation (council round 15, direction B2), not the abandoned attempt's.
+        noteResave(store, ctx, prior.id);
       });
     }
     return ok({ findingId, observationId: prior.id, relation, duplicate: true });
@@ -405,6 +410,7 @@ function logCandidates(
       query: claim,
       scope: 'tree',
       results: shown.map((c) => ({ id: c.id, kind: 'fact' })),
+      pieces: [], // a candidate's claim and subject are the fact's own text
       tokensReturned: estimateTokens(JSON.stringify(response)),
       latencyMs: performance.now() - started,
       uploadDerived: shown.some((c) => c.uploadDerived),

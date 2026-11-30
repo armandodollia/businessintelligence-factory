@@ -233,7 +233,7 @@ export async function runUserPersonaLearning(deps: ResearchDeps, rootWorkspaceId
     });
     report.userLearningRuns++;
     const read: PromptRead = {
-      query: `user persona learning ${persona.id}`, scope: 'tree', results: textRefs.map((id) => ({ id, kind: 'user_persona_learning' })),
+      query: `user persona learning ${persona.id}`, scope: 'tree', results: textRefs.map((id) => ({ id, kind: 'user_persona_learning' })), pieces: [],
       tokensReturned: estimateTokens(prompt), uploadDerived: false,
     };
     try {

@@ -147,6 +147,69 @@ describe('persona learning of stakeholder personas', () => {
     expect(readFileSync(persona.agentMdPath, 'utf8')).toContain('You approve only what pays back within a year.');
   });
 
+  it('a learning run shown statements is internal before it starts: what it logs stays out of the default export, also while it runs', async () => {
+    const t = setup();
+    const cfo = t.stakeholder('stk-cfo');
+    t.note(cfo);
+    const during: string[] = [];
+    // The run restates a statement in a judgment call that cites nothing, an export is taken, then it answers.
+    t.answer((req) => async (tc) => {
+      await tc.call('log_decision', { what: 'She only signs off on things that pay back within a year', why: 'STATEMENTMARK', confidence: 0.5 });
+      during.push(exportTrainingDataWithSummary('ws_a', t).jsonl, exportTrainingDataWithSummary('ws_a', t, true).jsonl);
+      await tc.call('submit_persona_learning', submit(personaOf(req.prompt), []));
+    });
+    await t.run();
+    expect(during).toHaveLength(2);
+    expect(during[1]).toContain('STATEMENTMARK');
+    expect(during[0]).not.toContain('STATEMENTMARK');
+    expect(exportTrainingDataWithSummary('ws_a', t, true).jsonl).toContain('STATEMENTMARK');
+    expect(exportTrainingDataWithSummary('ws_a', t).jsonl).not.toContain('STATEMENTMARK');
+  });
+
+  it('a learning run of a stakeholder that holds internal text is internal before it starts, shown reactions only (council round 5, privacy/F8)', async () => {
+    const t = setup();
+    const cfo = t.stakeholder('stk-cfo');
+    t.disagreeWithReads(cfo, 6);
+    const during: string[] = [];
+    let runId = '';
+    // The run restates its private profile in a judgment call that cites nothing; an export is taken meanwhile.
+    t.answer((req) => async (tc) => {
+      runId = t.store.db.prepare(`SELECT id FROM agent_runs WHERE role = 'retro' AND status = 'running'`).get()!.id as string;
+      await tc.call('log_decision', { what: 'decision_criteria of stk-cfo', why: 'PROFILEMARK', confidence: 0.5 });
+      during.push(exportTrainingDataWithSummary('ws_a', t).jsonl);
+      await tc.call('submit_persona_learning', submit(personaOf(req.prompt), []));
+    });
+    await t.run();
+    const [run] = t.repos.runs.list({ personaId: cfo.id });
+    expect(run).toMatchObject({ shownStatementIds: [] });
+    expect(run!.shownSignalIds.length).toBeGreaterThan(0);
+    expect(t.store.db.prepare('SELECT internal FROM agent_runs WHERE id = ?').get(runId)).toEqual({ internal: 1 });
+    expect(during[0]).not.toContain('PROFILEMARK');
+    expect(exportTrainingDataWithSummary('ws_a', t).jsonl).not.toContain('PROFILEMARK');
+    expect(exportTrainingDataWithSummary('ws_a', t, true).jsonl).toContain('PROFILEMARK');
+  });
+
+  it('a learning run recorded before the tag (internal = 0) is internal by what its prompt held: a stakeholder that holds internal text, or statements', async () => {
+    const t = setup();
+    const cfo = t.stakeholder('stk-cfo');
+    const coo = t.stakeholder('stk-coo');
+    t.disagreeWithReads(cfo, 6);
+    t.note(coo);
+    t.answer((req) => async (tc) => {
+      await tc.call('log_decision', { what: 'restated', why: `OLDRUN-${personaOf(req.prompt)}`, confidence: 0.5 });
+      await tc.call('submit_persona_learning', submit(personaOf(req.prompt), []));
+    });
+    await t.run();
+    const runs = [...t.repos.runs.list({ personaId: cfo.id }), ...t.repos.runs.list({ personaId: coo.id })];
+    expect(runs).toHaveLength(2);
+    // As a database migrated to 35 before this fix holds them.
+    for (const r of runs) t.store.db.prepare('UPDATE agent_runs SET internal = 0 WHERE id = ?').run(r.agentRunId!);
+    const out = exportTrainingDataWithSummary('ws_a', t).jsonl;
+    expect(out).not.toContain(`OLDRUN-${cfo.id}`);
+    expect(out).not.toContain(`OLDRUN-${coo.id}`);
+    expect(exportTrainingDataWithSummary('ws_a', t, true).jsonl).toContain(`OLDRUN-${cfo.id}`);
+  });
+
   it('statements are consumed after no_change, not after a failed run', async () => {
     const t = setup();
     const cfo = t.stakeholder('stk-cfo');

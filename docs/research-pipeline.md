@@ -172,5 +172,27 @@ The same step records the decision outcomes once each through one path: the run'
 new fact on the same subject with another claim), `changed` (a cited screenshot changed) and `stale`
 (past its TTL). Replaying the step after a restart adds nothing.
 
-The scheduler also runs the weekly retro and reviewer-audit schedules (see
-[learning.md](learning.md)). Missed runs execute once on the next start.
+At its end the step sweeps the business tree for evidence-changed flags, so items that cite a
+replaced, retracted or stale fact, or a screenshot found changed, are flagged (see
+[knowledge-store.md](knowledge-store.md#evidence-changed-flags)).
+
+The scheduler also runs the weekly retro, the weekly evidence-flag sweep and reviewer-audit schedules
+(see [learning.md](learning.md)). Missed runs execute once on the next start.
+
+### Re-synthesis of a flagged item
+
+The action of an evidence-changed flag runs one task in a **seeded** research run: a one-phase
+pipeline whose run is created with the task already queued (`research_runs.seeded_by` holds the flag
+id), so neither orchestrator round runs. The task redoes the item with the type and phase of the task
+that saved it and the same subject (all of the item's open flags together). Walk again is a
+`flow_walkthrough` of the flow's subject and flow type. Re-check the fact is a task of the fact's own
+type that confirms, replaces or retracts it. Its brief and acceptance criteria are templates with ids
+only. The runner phases that normally follow run after it: `persona_panel` and `scoring` after
+`synthesis`, `flow_ranking` after a flow walk. The pipeline takes the node's lock, so the action is
+refused while research runs there.
+
+When the task ends `verified`, a recommendation or hypothesis is superseded by what it saved and the
+flag is resolved `kept` (a near-repeat), `revised` or `withdrawn` (nothing saved). A persona or
+competitor is resolved by a new save, a flow by a new current version or a confirmation, a fact
+re-check by a confirmation, replacement or retraction. `unverified` or `failed` leaves the item as it
+was and opens the flag again, linking the task.

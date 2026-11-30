@@ -7,6 +7,8 @@ import { ROLES, type BifConfig } from '../core/config/schema.js';
 import type { EventBus } from '../core/events.js';
 import { budgetStatus } from '../core/harness/budget.js';
 import { readRunEvents } from '../core/harness/runEvents.js';
+import { runServing } from '../core/harness/servedRuns.js';
+import { isPlantRun } from '../core/learning/plants/store.js';
 import { promptVersionMetrics } from '../core/metrics/promptMetrics.js';
 import { costReport, usageTotals } from '../core/metrics/usage.js';
 import { getPromptText } from '../core/prompts/store.js';
@@ -16,13 +18,10 @@ import { actorOf } from '../core/feedback/events.js';
 import { calibrationHistory } from '../core/scoring/calibrationHistory.js';
 import type { Store } from '../core/store/db.js';
 import { usageRepos } from '../core/store/usageRepos.js';
-import type { AgentRun, Role } from '../core/types.js';
+import type { Role } from '../core/types.js';
 import { withholding } from '../core/stakeholders/withheld.js';
 
 export type UsageRouteDeps = { store: Store; config: BifConfig; events: EventBus };
-
-/** Agent runs as served: the run token is a credential and never leaves the server. */
-const publicRun = ({ token: _token, ...run }: AgentRun) => run;
 
 const intParam = (v: string | undefined, fallback: number) => {
   const n = v === undefined ? NaN : Number(v);
@@ -52,17 +51,18 @@ export function mountUsageRoutes(app: Hono, deps: UsageRouteDeps): void {
       .list({ workspaceId: id })
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
       .slice(0, limit);
-    const w = withholding(store); // stakeholder design §7: withheld research runs lose their failure text
-    return c.json(runs.map((r) => ({ ...w.servedRun(publicRun(r)), usage: usageTotals(store, { runId: r.id }) })));
+    // No token, and no failure text of withheld research or of a plant run (`runServing`).
+    const served = runServing(store);
+    return c.json(runs.map((r) => ({ ...served.run(r), usage: usageTotals(store, { runId: r.id }) })));
   });
 
   app.get('/api/runs/:id', (c) => {
     const run = store.agentRuns.get(c.req.param('id'));
     if (!run) return c.json(notFound(`agent run '${c.req.param('id')}'`), 404);
-    const w = withholding(store);
+    const served = runServing(store);
     return c.json({
-      run: w.servedRun(publicRun(run)),
-      attempts: usageRepos(store).agentRunAttempts.list({ runId: run.id }).map((a) => w.servedAttempt(a)),
+      run: served.run(run),
+      attempts: usageRepos(store).agentRunAttempts.list({ runId: run.id }).map((a) => served.attempt(a)),
       usage: usageTotals(store, { runId: run.id }),
       usageRows: usageRepos(store).agentUsage.list({ runId: run.id }),
     });
@@ -76,6 +76,9 @@ export function mountUsageRoutes(app: Hono, deps: UsageRouteDeps): void {
     if (withholding(store).run(run.id)) {
       return c.json({ runId: run.id, total: 0, offset: 0, limit: 0, events: [], withheld: true });
     }
+    // Planted-defect audits (review signals design §3.7, §3.8): a plant run's events quote the planted text,
+    // which only the plant detail serves.
+    if (isPlantRun(store, run.id)) return c.json({ runId: run.id, total: 0, offset: 0, limit: 0, events: [], plant: true });
     return c.json(
       readRunEvents(config.dataDir, run, { offset: intParam(c.req.query('offset'), 0), limit: intParam(c.req.query('limit'), 200) }),
     );

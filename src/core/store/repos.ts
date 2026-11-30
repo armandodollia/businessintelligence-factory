@@ -265,6 +265,7 @@ export const specs = {
     fields: {
       id: 'text', workspaceId: 'text', phase: 'text', status: 'text', startedAt: 'text', endedAt: 'text', scheduleId: 'text',
       pipelineId: 'text', failureReason: 'text',
+      seededBy: 'text', // review signals WP-B (migration 32)
     },
   } satisfies TableSpec<ResearchRun>,
   agentRuns: {

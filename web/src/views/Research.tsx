@@ -1,15 +1,25 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { isCouncilReviewed, reviewDecisionLabel } from '../logic/council.js';
 import { changedArtifactLabel, describeEvent, eventRunId, payloadText, shortDate, summarize, toggle } from '../logic/format.js';
 import { artifactUrl, useChanges, useDecisions, useForm, useResearch } from '../logic/hooks.js';
-import { researchRunning, STOP_RESEARCH_NOTE } from '../logic/research.js';
+import { researchRunning, STOP_RESEARCH_NOTE, taskRowId } from '../logic/research.js';
 import { isWithheld, WITHHELD_TEXT } from '../logic/stakeholders.js';
 import { ALL_PHASES, OPTIONAL_PHASES, type ResearchPhase } from '../logic/types.js';
 import { CouncilTable } from './CouncilTable.js';
 import { PendingRequests } from './PendingRequests.js';
 
-export function Research({ wsId }: { wsId: string }) {
+/** `path`: `<runId>/<taskId>` of a link to one task (`taskHref`): that run is shown and the task marked. */
+export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
   const r = useResearch(wsId);
+  const [focusRun, focusTask] = path ?? [];
+  const { selectRun } = r;
+  useEffect(() => {
+    if (focusRun) selectRun(focusRun);
+  }, [focusRun, selectRun]);
+  const focusShown = r.tasks.some((t) => t.id === focusTask);
+  useEffect(() => {
+    if (focusTask && focusShown) document.getElementById(taskRowId(focusTask))?.scrollIntoView?.({ block: 'center' });
+  }, [focusTask, focusShown]);
   const plan = useDecisions(wsId, 'task_proposal');
   const reviews = useDecisions(wsId, 'review');
   const form = useForm({ phases: [...ALL_PHASES] as ResearchPhase[] });
@@ -105,7 +115,7 @@ export function Research({ wsId }: { wsId: string }) {
           <tbody>
             {r.tasks.map((t) => (
               <Fragment key={t.id}>
-                <tr>
+                <tr id={taskRowId(t.id)} className={t.id === focusTask ? 'focus' : undefined}>
                   <td>{t.phase}</td>
                   <td>{t.type}</td>
                   <td>

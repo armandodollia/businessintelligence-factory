@@ -1,4 +1,4 @@
-import { artifactIdsIn } from '../harness/tools/handlers.js';
+import { artifactIdsIn } from '../evidence/artifactIds.js';
 import { allOutputs, associatedOutputs, taskOutputEvidence } from '../research/outputs.js';
 import { flowRepos } from '../flows/repos.js';
 import type { Store } from '../store/db.js';
@@ -6,13 +6,16 @@ import type { Decision, InterviewTurn, Rating, UserRequest } from '../types.js';
 // Learning loop WP-A: human feedback lines (request answers, interview turns, feedback events).
 import { listFeedback, type FeedbackEvent } from '../feedback/events.js';
 import { descendants, rootOf } from '../workspace/tree.js';
-import { evidenceOf as recordEvidenceOf, itemIsUploadDerived } from '../knowledge/provenance.js'; // KS-2 (+ KS-6)
-import { runIsUploadExposed } from '../knowledge/retrievalLog.js'; // KS-6
+import { entityNameIsUploadOnly, isTextNameRef, itemIsExposedOutput, itemIsUploadDerived } from '../knowledge/provenance.js'; // KS-2 (+ KS-6)
+import { newProvenanceWalk, type ProvenanceWalk } from '../knowledge/provenanceWalk.js';
+import { retrievalIsUploadDerived, runIsUploadExposed, taskIsUploadExposed } from '../knowledge/retrievalLog.js'; // KS-6
 import { knowledgeRepos } from '../store/repos.js'; // KS-6
-import { decisionTags } from '../learning/runTags.js'; // learning loop WP-F
+import { decisionTags, isInternalRun } from '../learning/runTags.js'; // learning loop WP-F; internal runs (migration 35)
+import { plantRunIds } from '../learning/plants/store.js'; // planted-defect audits: never exported
 import { councilMemberOf, councilReviewOf } from '../council/store.js'; // review council
+import { flagEventForExport, flagEventUploadDerived } from '../evidenceFlags/store.js'; // evidence-changed flags
 import { personaLearningRepos } from '../personas/store.js';
-import { holdsInternal } from '../stakeholders/kinds.js';
+import { holdsInternal, promptHoldsInternal } from '../stakeholders/kinds.js';
 import { isHidden } from '../stakeholders/personas.js';
 import { withholding, type Withholding } from '../stakeholders/withheld.js';
 import { stakeholderRepos } from '../stakeholders/store.js';
@@ -70,16 +73,18 @@ function isFollowSave(d: Decision): boolean {
 /**
  * Internal stakeholder records (stakeholder design §9, §11): the user's statements and what rests on
  * them follow the export rule for upload-derived text (left out unless `includeUploads`). Decisions:
+ * every Decision of a run tagged internal before it started (`isInternalRun`: a stakeholder read, a
+ * combine run, a persona learning run shown statements; the marks below cover runs from before the tag),
  * every Decision of an `own_stakeholders` task (`isOwnResearch`), `note_stakeholder` (a statement),
- * `submit_stakeholder_read` (a read), the `submit_persona_learning`
+ * the record of a stakeholder read run (`isStakeholderReadRecord`), the `submit_persona_learning`
  * of a run that was shown statements, and the user's `persona_learning` decision on an internal
  * proposal or adjustment. Stakeholder positions (design §7.3): the record of a combine run
  * (`isCombineRecord`), which was shown a former colleague's internal layer.
  */
 function isInternalRecord(store: Store, d: Decision): boolean {
   const p = (d.payload ?? {}) as { tool?: unknown; runId?: unknown; proposalId?: unknown; adjustmentId?: unknown };
-  if (p.tool === 'note_stakeholder' || p.tool === 'submit_stakeholder_read') return true;
-  if (isOwnResearch(store, d) || isCombineRecord(store, d)) return true;
+  if (p.tool === 'note_stakeholder' || isInternalRun(store, d.agentRunId) || isStakeholderLearningRun(store, d.agentRunId)) return true;
+  if (isOwnResearch(store, d) || isCombineRecord(store, d) || isStakeholderReadRecord(store, d)) return true;
   const repos = personaLearningRepos(store);
   if (p.tool === 'submit_persona_learning') return typeof p.runId === 'string' && (repos.runs.get(p.runId)?.shownStatementIds.length ?? 0) > 0;
   if (p.tool === 'persona_learning') {
@@ -89,6 +94,22 @@ function isInternalRecord(store: Store, d: Decision): boolean {
     );
   }
   return false;
+}
+
+/**
+ * Whether `agentRunId` is the agent run of a persona learning run of a stakeholder persona: its prompt held internal
+ * text (`promptHoldsInternal`). Runs started since migration 35 are tagged; this covers those recorded before.
+ */
+function isStakeholderLearningRun(store: Store, agentRunId: string): boolean {
+  const run = personaLearningRepos(store).runs.list({ agentRunId })[0];
+  const persona = run ? store.personas.get(run.personaId) : undefined;
+  return !!run && promptHoldsInternal({ ...(persona ? { personas: [persona] } : {}), statements: run.shownStatementIds.length });
+}
+
+/** Whether `d` is a mark, or another Decision of a `role` run that carries a mark (`isMark`). */
+function isMarkedRunRecord(store: Store, d: Decision, role: Decision['role'], isMark: (d: Decision) => boolean): boolean {
+  if (isMark(d)) return true;
+  return d.role === role && store.decisions.list({ agentRunId: d.agentRunId }).some(isMark);
 }
 
 /** A Decision that marks its agent run as a combine run: its `submit_combined_profile`, or a harness record `stakeholder_combine_…`. */
@@ -104,8 +125,22 @@ function isCombineMark(d: Decision): boolean {
  * carries one of those marks), e.g. its `log_decision` calls.
  */
 function isCombineRecord(store: Store, d: Decision): boolean {
-  if (isCombineMark(d)) return true;
-  return d.role === 'retro' && store.decisions.list({ agentRunId: d.agentRunId }).some(isCombineMark);
+  return isMarkedRunRecord(store, d, 'retro', isCombineMark);
+}
+
+/** A Decision that marks its agent run as a stakeholder read run: its `submit_stakeholder_read`, or the harness record `stakeholder_read_missing`. */
+function isStakeholderReadMark(d: Decision): boolean {
+  const p = (d.payload ?? {}) as { tool?: unknown; event?: unknown };
+  return p.tool === 'submit_stakeholder_read' || (p.tool === 'harness' && p.event === 'stakeholder_read_missing');
+}
+
+/**
+ * The record of a stakeholder read run (stakeholders/reads.ts), whose system prompt is the stakeholder's agent.md:
+ * the read, the harness record of a run that gave none, and every other Decision of such a run (a persona-role run
+ * that carries one of those marks), e.g. its `log_decision` calls.
+ */
+function isStakeholderReadRecord(store: Store, d: Decision): boolean {
+  return isMarkedRunRecord(store, d, 'persona', isStakeholderReadMark);
 }
 
 /**
@@ -318,7 +353,13 @@ export function exportTrainingDataWithSummary(
   const ratings = store.ratings.list({ workspaceId });
   // Stakeholder design §7: withheld own-stakeholder research is exported as served (payload withheld).
   const w = withholding(store);
-  const decisions = store.decisions.list({ workspaceId }).map((d) => w.servedDecision(d));
+  // Planted-defect audits (design 2026-11-26-review-signals-design.md §3.8 rule 2): a plant run and its
+  // Decisions are not exported at all (other audit Decisions are exported tagged).
+  const plantRuns = plantRunIds(store, [workspaceId]);
+  const decisions = store.decisions
+    .list({ workspaceId })
+    .filter((d) => !plantRuns.has(d.agentRunId))
+    .map((d) => w.servedDecision(d));
   // KS-2: + materialized / resolved flags; KS-6: + upload-exposed runs and what they produced.
   const uploads = includeUploads ? undefined : exportExclusion(store);
   const tally = new ExclusionTally(includeUploads);
@@ -392,8 +433,8 @@ export function exportTrainingDataWithSummary(
     lines.push(JSON.stringify({ type: 'decision', decision, ratings: joined, ...(status ? { finalReviewStatus: status } : {}), ...tags, ...council }));
   }
   for (let i = 0; i < withheldRatings.size; i++) tally.other('internal');
-  lines.push(...humanFeedbackLines(store, workspaceId, uploads, taskEvidenceOf, tally));
-  lines.push(...knowledgeLines(store, workspaceId, uploads, tally, w)); // KS-6
+  lines.push(...humanFeedbackLines(store, workspaceId, uploads, taskEvidenceOf, tally, plantRuns));
+  lines.push(...knowledgeLines(store, workspaceId, uploads, tally, w, plantRuns)); // KS-6
   lines.push(...stakeholderLines(store, workspaceId, !!uploads, tally));
   return { jsonl: lines.length ? `${lines.join('\n')}\n` : '', summary: tally.summary() };
 }
@@ -497,6 +538,7 @@ function humanFeedbackLines(
   uploads: ExportExclusion | undefined,
   taskEvidenceOf: (id: string) => string[],
   tally: ExclusionTally,
+  plantRuns: ReadonlySet<string> = new Set(),
 ): string[] {
   const causeOf = (d: Decision): ExclusionCause | undefined => (uploads ? judgmentCause(store, d, uploads, taskEvidenceOf) : undefined);
   const lines: string[] = [];
@@ -527,15 +569,49 @@ function humanFeedbackLines(
   }
 
   for (const e of listFeedback(store, { workspaceId })) {
-    const cause = causeOf(feedbackPseudoDecision(store, e)) ?? (uploads && isInternalFeedback(store, e) ? 'internal' : undefined);
+    if (e.agentRunId && plantRuns.has(e.agentRunId)) continue; // planted-defect audits: never exported
+    const cause =
+      causeOf(feedbackPseudoDecision(store, e)) ??
+      // Evidence-changed flags: an action on an upload-derived flag is upload-derived, whatever its target.
+      (uploads && flagEventUploadDerived(store, e, (id) => uploads.has(id)) ? 'cites_upload' : undefined) ??
+      // Entity merges and renames: every name the event carries is judged by its attestations now (round 11, F16).
+      (uploads ? entityEventCause(store, e, uploads) : undefined) ??
+      (uploads && isInternalFeedback(store, e) ? 'internal' : undefined);
     if (cause) {
       tally.other(cause);
       continue;
     }
     const status = outputStatus(store, e.targetId);
-    lines.push(JSON.stringify({ type: 'feedback_event', feedbackEvent: e, ...(status ? { finalReviewStatus: status } : {}) }));
+    // An action on a flag carries the flag's id and status, never the flag (`flagEventForExport`).
+    lines.push(JSON.stringify({ type: 'feedback_event', feedbackEvent: flagEventForExport(e), ...(status ? { finalReviewStatus: status } : {}) }));
   }
   return lines;
+}
+
+/**
+ * Why an entity merge or rename event is left out for a name it carries (review signals council round 11,
+ * privacy/F16): each name of its before and after (the entities' names and aliases, the previous name) is judged on
+ * the event's entity by the references written with it (`entityNameIsUploadOnly`), with the exclusion of this export,
+ * so a name public at the merge whose only source is classified later takes the event out. `cites_upload` when an
+ * upload-derived record is why; `exposed_output` when exposure is.
+ */
+function entityEventCause(store: Store, e: FeedbackEvent, ex: ExportExclusion): ExclusionCause | undefined {
+  if (e.kind !== 'entity_merge' && e.kind !== 'entity_rename') return undefined;
+  const names: string[] = [];
+  const take = (v: unknown) => {
+    const x = (v ?? {}) as { name?: unknown; aliases?: unknown };
+    if (typeof x.name === 'string') names.push(x.name);
+    if (Array.isArray(x.aliases)) for (const a of x.aliases) if (typeof a === 'string') names.push(a);
+  };
+  for (const side of [e.beforeJson, e.afterJson]) {
+    const v = (side ?? {}) as { survivor?: unknown; loser?: unknown };
+    take(v);
+    take(v.survivor);
+    take(v.loser);
+  }
+  const upload = (n: string, excluded: (id: string) => boolean) => entityNameIsUploadOnly(store, e.targetId, n, excluded);
+  if (names.some((n) => upload(n, (id) => ex.uploadDerived(id)))) return 'cites_upload';
+  return names.some((n) => upload(n, (id) => ex.has(id))) ? 'exposed_output' : undefined;
 }
 
 const requestText = (r: UserRequest) => ({ site: r.site ?? null, details: r.details, response: r.response ?? null });
@@ -588,11 +664,15 @@ export function evidenceIncludesUpload(store: Store, id: string, uploads: Set<st
 // (stored flags of artifacts, chunks and findings; records resolved through what they cite).
 // `explainUploadDerived` (knowledge/uploadCause.ts) explains such an exclusion.
 
-/** The upload ids, plus every id that is upload-derived now (`has` only; iteration = the uploads). */
+/**
+ * The upload ids, plus every id that is upload-derived now (`has` only; iteration = the uploads). One provenance walk
+ * (`walk`) answers every question of one export, so each record is judged once.
+ */
 class UploadExclusionSet extends Set<string> {
   private readonly memo = new Map<string, boolean>();
+  protected readonly walk: ProvenanceWalk = newProvenanceWalk();
   constructor(
-    private readonly store: Store,
+    protected readonly exportStore: Store,
     uploads: Set<string>,
   ) {
     super(uploads);
@@ -602,7 +682,7 @@ class UploadExclusionSet extends Set<string> {
     // Set's constructor calls `add` before the memo exists; `has` is only called afterwards.
     let v = this.memo.get(id);
     if (v === undefined) {
-      v = itemIsUploadDerived(this.store, id);
+      v = itemIsUploadDerived(this.exportStore, id, this.walk);
       this.memo.set(id, v);
     }
     return v;
@@ -631,10 +711,13 @@ export function uploadExclusionSet(store: Store): Set<string> {
 //   goes), or because their TASK's outputs cite it (then every judgment of that task: its reviews,
 //   deliverable and other saves). That task's other outputs are not tainted, so a judgment citing
 //   only those is exported. A later run that is merely SHOWN such an output (search, card, briefing)
-//   is not exposed by that alone; its reads are exported.
-// Exposure is computed here, at export time, from the retrieval log; no flag is stored, so it cannot
-// spread through cards or briefings. Known limit: text a later run paraphrased from such an output
-// without citing it, and that is carried on two tasks later, is not caught.
+//   is not exposed by that alone; its reads are exported. Text this branch serves and judges by who wrote
+//   it is the exception (review signals council round 14, direction A): an artifact whose labels such a
+//   run wrote, a step's expected text, an entity name only excluded records attest. A run shown one is
+//   exposed, because the read path asks the same predicate (`servedIsUploadDerived`, `itemIsExcluded`).
+// Exposure is computed at query time from the retrieval log, by the provenance walk the read path uses too
+// (`knowledge/provenance.ts`); no flag is stored. Known limit: text a later run paraphrased from such an
+// output without citing it, and that is carried on two tasks later, is not caught.
 // The summary (`ExportSummary`) counts what was left out, by cause.
 // New lines: `{type: 'retrieval_event', retrievalEvent, uses}` and `{type: 'fact_observation',
 // observation}`, under the same rules (see `knowledgeLines`).
@@ -702,61 +785,47 @@ class ExclusionTally {
   }
 }
 
-/** `UploadExclusionSet` plus upload exposure: `has` also answers for exposed tasks and their outputs. */
+/**
+ * `UploadExclusionSet` plus upload exposure: `has` also answers for exposed runs and tasks and their outputs. Every
+ * answer is the one predicate of reads and the export (`itemIsExcluded` and its parts, judged now in one provenance walk
+ * per export; review signals council round 14, direction A): nothing here is a second copy of the rule.
+ */
 class ExportExclusion extends UploadExclusionSet {
-  private exposure?: { runs: Set<string>; tasks: Set<string>; outputs: Set<string> };
   private readonly causeMemo = new Map<string, ExclusionCause | undefined>();
-  constructor(
-    private readonly exportStore: Store,
-    uploads: Set<string>,
-  ) {
-    super(exportStore, uploads);
-  }
-
-  private load(): { runs: Set<string>; tasks: Set<string>; outputs: Set<string> } {
-    this.exposure ??= uploadExposure(this.exportStore);
-    return this.exposure;
-  }
 
   /** Internal upload or upload-derived now (KS-2), without exposure. */
   uploadDerived(id: string): boolean {
     return super.has(id);
   }
 
-  /** The agent run was shown upload-derived text. */
+  /**
+   * Logged read `retrievalEventId` was shown upload-derived text, judged by what it listed and the pieces it served
+   * (`retrievalIsUploadDerived`, the writer-aware rule of the replay), whoever read: a user's read too (council round 17).
+   */
+  readUploadDerived(retrievalEventId: string): boolean {
+    return retrievalIsUploadDerived(this.exportStore, retrievalEventId, this.walk);
+  }
+
+  /** The agent run was shown upload-derived text (`runIsUploadExposed`). */
   runExposed(agentRunId: string | undefined): boolean {
-    return !!agentRunId && this.load().runs.has(agentRunId);
+    return !!agentRunId && runIsUploadExposed(this.exportStore, agentRunId, this.walk);
   }
 
   /**
-   * Exposure cause of an id: an exposed run, the task of one, or an output of such a task — the id
-   * itself, or a record that cites one along its citation edges (`recordEvidenceOf`: a recommendation's
-   * findings, an observation's fact, ...), followed as deep as the upload provenance follows them
-   * (`itemIsUploadDerived`; wave-2 ruling: an exposed task's output is treated like an upload-derived
-   * artifact). Being shown an output never counts; only citing it does.
+   * Exposure cause of an id: an exposed run, the task of one (`taskIsUploadExposed`), or an output of such a task or a
+   * record citing one along its citation edges (`itemIsExposedOutput`; wave-2 ruling: an exposed task's output is
+   * treated like an upload-derived artifact). Being shown an output never counts; only citing it does.
    */
   exposedCause(id: string): ExclusionCause | undefined {
     if (this.causeMemo.has(id)) return this.causeMemo.get(id);
-    const { runs, tasks, outputs } = this.load();
-    const direct = runs.has(id) ? 'exposed_run' : tasks.has(id) ? 'exposed_task' : outputs.has(id) ? 'exposed_output' : undefined;
-    const c = direct ?? (this.citesExposedOutput(id, new Set()) ? 'exposed_output' : undefined);
+    const store = this.exportStore;
+    const c = store.tasks.get(id)
+      ? taskIsUploadExposed(store, id, this.walk) ? 'exposed_task' : undefined
+      : this.runExposed(id)
+        ? 'exposed_run'
+        : itemIsExposedOutput(store, id, this.walk) ? 'exposed_output' : undefined;
     this.causeMemo.set(id, c);
     return c;
-  }
-
-  /**
-   * Whether record `id` cites an output of an exposed task along its citation edges (cycle-safe).
-   * Opus finding 1 (design-thread ruling): `replaces` is a citation edge, forward only — a later version
-   * of a fact inherits from the version it replaces, to any depth; an earlier version never inherits
-   * from a later one (the edge is followed from the replacement to what it replaced, never back).
-   */
-  private citesExposedOutput(id: string, seen: Set<string>): boolean {
-    if (seen.has(id)) return false;
-    seen.add(id);
-    const { outputs } = this.load();
-    const replaced = this.exportStore.findings.get(id)?.replacesId;
-    const edges = [...(recordEvidenceOf(this.exportStore, id) ?? []), ...(replaced ? [replaced] : [])];
-    return edges.some((e) => outputs.has(e) || this.citesExposedOutput(e, seen));
   }
 
   /**
@@ -769,7 +838,7 @@ class ExportExclusion extends UploadExclusionSet {
     if (this.causeMemo.has(key)) return this.causeMemo.get(key);
     let c: ExclusionCause | undefined;
     const task = this.exportStore.tasks.get(taskId);
-    if (task && !this.load().tasks.has(taskId)) {
+    if (task && !taskIsUploadExposed(this.exportStore, taskId, this.walk)) {
       const ids = allOutputs(associatedOutputs(this.exportStore, task)).map((x) => x.id);
       c = ids.some((x) => this.exposedCause(x) !== undefined) ? 'exposed_output' : undefined;
     }
@@ -777,7 +846,7 @@ class ExportExclusion extends UploadExclusionSet {
     return c;
   }
 
-  /** Exposed run or task, an output of such a task, or a record citing one directly. */
+  /** Exposed run or task, an output of such a task, or a record citing one. */
   exposedItem(id: string): boolean {
     return this.exposedCause(id) !== undefined;
   }
@@ -793,61 +862,31 @@ export function exportExclusion(store: Store): ExportExclusion {
 }
 
 /**
- * Upload-exposed agent runs (any tree), their tasks and the outputs of those tasks (`ids` = tasks and
- * outputs). Only runs that have a logged read can be exposed (reads and prompt sections are logged
- * before they are served). Computed from the log on every call; nothing is stored.
- */
-export function uploadExposure(store: Store): { runs: Set<string>; tasks: Set<string>; outputs: Set<string>; ids: Set<string> } {
-  const candidates = store.db
-    .prepare('SELECT DISTINCT agent_run_id AS r FROM retrieval_events WHERE agent_run_id IS NOT NULL')
-    .all() as Array<{ r: string }>;
-  const runs = new Set(candidates.map((c) => c.r).filter((r) => runIsUploadExposed(store, r)));
-  const tasks = new Set<string>();
-  for (const r of runs) {
-    const run = store.agentRuns.get(r);
-    if (run?.taskId) tasks.add(run.taskId);
-    const logged = store.db.prepare('SELECT DISTINCT task_id AS t FROM retrieval_events WHERE agent_run_id = ? AND task_id IS NOT NULL').all(r) as Array<{ t: string }>;
-    for (const { t } of logged) tasks.add(t);
-  }
-  const outputs = new Set<string>();
-  for (const t of tasks) {
-    for (const x of [
-      ...store.findings.list({ taskId: t }),
-      ...store.recommendations.list({ taskId: t }),
-      ...store.personas.list({ taskId: t }),
-      ...store.competitors.list({ taskId: t }),
-      ...store.symptomHypotheses.list({ taskId: t }),
-      ...flowRepos(store).flows.list({ taskId: t }),
-      ...flowRepos(store).reviewMentions.list({ taskId: t }),
-    ]) outputs.add(x.id);
-    // A confirm / retract / replace observation is its task's output too (design-thread ruling): what
-    // references it is excluded; the fact it targets keeps its own status.
-    for (const o of knowledgeRepos(store).factObservations.list({ taskId: t })) outputs.add(o.id);
-  }
-  return { runs, tasks, outputs, ids: new Set([...tasks, ...outputs]) };
-}
-
-/**
  * Knowledge lines of the export (after the human feedback lines), for the workspace's rows:
  * - `{type: 'retrieval_event', retrievalEvent, uses}`: every logged read (query redacted at write
  *   time) with the uses its results got (`retrieval_uses`). Left out by default when the read was
- *   flagged upload-derived or any returned id is upload-derived now, when its run (its query is that
+ *   flagged upload-derived or any returned id is upload-derived now, when what it listed and the pieces it
+ *   served expose a reader now (`retrievalIsUploadDerived`, the writer-aware replay: a caption or name whose
+ *   writer was classified later, a user's read too; council round 17), when its run (its query is that
  *   run's text) or task is upload-exposed, or when a result it USED is an output of an exposed task.
  *   A result that was only returned (shown) leaves the read in (the bound).
  * - `{type: 'fact_observation', observation}`: every create / confirm / replace / retract
  *   observation. Left out by default when it is upload-derived (its fact or any cited artifact), its
  *   prior version is, its run or task is upload-exposed, or its fact / prior is an exposed output.
  */
-function knowledgeLines(store: Store, workspaceId: string, uploads: ExportExclusion | undefined, tally: ExclusionTally, w: Withholding): string[] {
+function knowledgeLines(
+  store: Store, workspaceId: string, uploads: ExportExclusion | undefined, tally: ExclusionTally, w: Withholding, plantRuns: ReadonlySet<string> = new Set(),
+): string[] {
   const k = knowledgeRepos(store);
   const lines: string[] = [];
   for (const ev of k.retrievalEvents.list({ workspaceId })) {
+    if (ev.agentRunId && plantRuns.has(ev.agentRunId)) continue; // planted-defect audits: a plant run's reads are not exported
     // Stakeholder personas: withheld research and withheld page copies are not exported at all while withheld.
     if (w.run(ev.agentRunId) || ev.resultIds.some((r) => w.artifact(r.id))) continue;
     const uses = k.retrievalUses.list({ retrievalEventId: ev.id }).map((u) => ({ itemId: u.itemId, usedByKind: u.usedByKind, usedById: u.usedById }));
     if (uploads) {
       const cause =
-        ev.uploadDerived || ev.resultIds.some((r) => uploads.uploadDerived(r.id))
+        ev.uploadDerived || ev.resultIds.some((r) => uploads.uploadDerived(r.id)) || uploads.readUploadDerived(ev.id)
           ? 'cites_upload'
           : uploads.runExposed(ev.agentRunId)
             ? 'exposed_run'
@@ -857,7 +896,9 @@ function knowledgeLines(store: Store, workspaceId: string, uploads: ExportExclus
         continue;
       }
     }
-    lines.push(JSON.stringify({ type: 'retrieval_event', retrievalEvent: ev, uses }));
+    // A name reference of the round 13 form holds the name's text in its id (council round 14, privacy/F21): left out.
+    const retrievalEvent = ev.resultIds.some((r) => isTextNameRef(r.id)) ? { ...ev, resultIds: ev.resultIds.filter((r) => !isTextNameRef(r.id)) } : ev;
+    lines.push(JSON.stringify({ type: 'retrieval_event', retrievalEvent, uses }));
   }
   for (const o of k.factObservations.list({ workspaceId })) {
     if (w.run(o.agentRunId) || o.evidence.some((e) => w.artifact(e))) continue; // stakeholder personas

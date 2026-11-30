@@ -15,6 +15,7 @@
 import type { Store } from '../store/db.js';
 import { knowledgeRepos } from '../store/repos.js';
 import type { ArtifactText, ExtractionState, OcrState, TextChunk } from '../types.js';
+import { servedIsUploadDerived } from './provenance.js';
 import { activeIds, notFound, type KnowledgeScope, type ScopeMode } from './scope.js';
 import { CONTENT_TRUST, fenceEvidence, redactRange, redactServed, treeSecrets } from './trust.js';
 import { artifactWithheld } from '../stakeholders/withheld.js'; // stakeholder personas
@@ -132,7 +133,8 @@ export function servedTextState(store: Store, scope: KnowledgeScope, artifactId:
   const art = store.artifacts.get(artifactId)!;
   const row = knowledgeRepos(store).artifactTexts.get(artifactId);
   const canonicalId = row?.duplicateOf ?? artifactId;
-  const canonicalFlag = canonicalId === artifactId ? false : store.artifacts.get(canonicalId)?.uploadDerived === true;
+  // Judged now, by who wrote the labels too (`servedIsUploadDerived`; council round 14, direction A), never by the stored bit alone.
+  const canonicalFlag = canonicalId !== artifactId && servedIsUploadDerived(store, canonicalId);
   const out: ServedTextState = {
     artifactId,
     status: row?.status ?? 'pending',
@@ -141,7 +143,7 @@ export function servedTextState(store: Store, scope: KnowledgeScope, artifactId:
     truncated: textTruncated(row),
     canonicalId,
     chunkCount: chunkCount(store, artifactId),
-    uploadDerived: art.uploadDerived === true || canonicalFlag,
+    uploadDerived: servedIsUploadDerived(store, artifactId) || canonicalFlag,
   };
   if (row?.extractor !== undefined) out.extractor = row.extractor;
   if (row?.duplicateOf !== undefined) out.duplicateOf = row.duplicateOf;

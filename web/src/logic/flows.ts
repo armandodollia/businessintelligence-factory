@@ -3,7 +3,7 @@
  * labels for scores, badges, stop reasons, check answers and persona verdicts. Pure functions; the
  * data comes from the hooks (`useFlowTypes`, `useFlowRanking`, `useFlow`, `useFlowCompare`).
  */
-import type { CheckAnswer, FlowPersonaRef, IgnoredOverride, RankedFlowRow, StopReason } from './types.js';
+import type { CheckAnswer, FlowPersonaRef, FlowStep, IgnoredOverride, MismatchKind, RankedFlowRow, StopReason } from './types.js';
 
 /** Longest reason the server takes. */
 export const REASON_MAX = 2000;
@@ -150,3 +150,58 @@ export const SOURCE_WORDS: Record<string, string> = {
   social: 'social media',
   user_provided: 'you provided it',
 };
+
+// ---------------------------------------------------------------------------
+// Expected vs seen on flow steps (design 2026-11-26-review-signals-design.md §5.2, R25)
+
+/** How a step differed from what a first-time user would expect, in words. */
+export const MISMATCH_WORDS: Record<MismatchKind, string> = {
+  asked_more: 'asked for more',
+  extra_step: 'an extra step',
+  cost_or_plan: 'a price or plan not expected',
+  missing_option: 'an option was missing',
+  different_result: 'a different result',
+  error: 'an error',
+  other: 'something else',
+};
+
+/** Steps with an expectation, and how many of those were not (or only partly) as expected. */
+export type FrictionCounts = NonNullable<RankedFlowRow['friction']>;
+
+export function frictionCounts(steps: FlowStep[]): FrictionCounts {
+  return {
+    recorded: steps.filter((s) => s.expectation !== undefined).length,
+    notMet: steps.filter((s) => s.expectation === 'not_met').length,
+    partly: steps.filter((s) => s.expectation === 'partly').length,
+    steps: steps.length,
+  };
+}
+
+/**
+ * "2 of 8 steps not as expected", with how many steps had an expectation when not all did; "expectations
+ * not recorded" when none did (steps saved before expectations existed never count as met).
+ */
+export function frictionText(c: FrictionCounts): string {
+  if (c.recorded === 0) return 'expectations not recorded';
+  const text = `${c.notMet + c.partly} of ${plural(c.steps, 'step')} not as expected`;
+  return c.recorded < c.steps ? `${text} (expectations recorded on ${c.recorded})` : text;
+}
+
+/** The badge of a step that was not (fully) as expected: "not as expected: asked for more"; none otherwise. */
+export function mismatchBadge(step: Pick<FlowStep, 'expectation' | 'mismatch'>): string | undefined {
+  if (step.expectation !== 'partly' && step.expectation !== 'not_met') return undefined;
+  const how = step.expectation === 'partly' ? 'partly as expected' : 'not as expected';
+  return `${how}: ${MISMATCH_WORDS[step.mismatch ?? 'other']}`;
+}
+
+/** The steps a check answer rests on that were not (fully) as expected, in step order. */
+export function checkStepMismatches(stepRefs: number[], steps: FlowStep[]): Array<{ seq: number; text: string }> {
+  const bySeq = new Map(steps.map((s) => [s.seq, s]));
+  return [...new Set(stepRefs)]
+    .sort((a, b) => a - b)
+    .flatMap((seq) => {
+      const step = bySeq.get(seq);
+      const text = step && mismatchBadge(step);
+      return text ? [{ seq, text }] : [];
+    });
+}

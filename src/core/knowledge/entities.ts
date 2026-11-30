@@ -19,12 +19,13 @@
 import { ENTITY_KINDS, type EntityKind } from '../config/schema.js';
 // Flow records: `flows/flows.ts` imports this module; both use the other only at call time (keep it so).
 import { reconcileSubjectFlows } from '../flows/flows.js';
+import { exportExclusion } from '../scoring/export.js';
 import type { Store } from '../store/db.js';
 import { knowledgeRepos, newId } from '../store/repos.js';
-import type { Entity, EntityMergeSuggestion, MergeSuggestionStatus } from '../types.js';
+import type { Entity, EntityMergeSuggestion, MergeSuggestionStatus, RetrievalResultRef } from '../types.js';
 import { scopeOf } from '../workspace/tree.js';
 import { ensureEntity, entityNameKey, findEntityByKey, survivorOf } from './entityKeys.js';
-import { entityIsUploadOnly, entityReferences } from './provenance.js';
+import { entityIsUploadOnly, entityNameIsUploadOnly, entityNameRef, entityReferences, type EntityReference } from './provenance.js';
 import { inTree, notFound, type KnowledgeScope } from './scope.js';
 import { redactServed } from './trust.js';
 
@@ -308,7 +309,40 @@ export type MergeResult = {
   uploadRefs: string[];
 };
 
-const derivedRefs = (store: Store, id: string) => entityReferences(store, id).filter((r) => r.derived).map((r) => r.recordId);
+const derivedRefs = (store: Store, id: string, excluded?: (recordId: string) => boolean) =>
+  entityReferences(store, id)
+    .filter((r) => (excluded ? excluded(r.recordId) || r.writers.some(excluded) : r.derived))
+    .map((r) => r.recordId);
+
+/**
+ * Which records do not attest a name: the export's exclusion (upload-derived, or an output of an upload-exposed run or
+ * task, or citing one), so a merge and a rename keep a name out of the public aliases exactly when the export would
+ * (council round 10, privacy/F16).
+ */
+function exportExcluded(store: Store): (recordId: string) => boolean {
+  const exc = exportExclusion(store);
+  return (id) => exc.has(id);
+}
+
+/**
+ * Records that the references of `refs` (an entity's, before a merge moves them to `entityId`) were written with the
+ * name `nameKey`, unless they keep an earlier name (`EntityReference.nameKey`): a reference attests the name it was
+ * written with, wherever a merge moves it (council round 10, privacy/F16).
+ */
+function keepAttestedNames(store: Store, refs: readonly EntityReference[], entityId: string, nameKey: string): void {
+  const insert = store.db.prepare('INSERT OR IGNORE INTO entity_reference_names (ref_kind, ref_id, entity_id, name_key) VALUES (?, ?, ?, ?)');
+  for (const r of refs) insert.run(r.kind, r.id, entityId, r.nameKey ?? nameKey);
+}
+
+/**
+ * Records that the references of `refs` attested `nameKey`, an earlier name of entity `entityId` (council round 11,
+ * privacy/F16; `entity_alias_attestations`, migration 46): a rename keeps who attested the previous name, so that name
+ * is judged by them wherever it is kept (an alias, a merged row), at the time it is read or exported.
+ */
+function keepAliasAttestations(store: Store, refs: readonly EntityReference[], entityId: string, nameKey: string): void {
+  const insert = store.db.prepare('INSERT OR IGNORE INTO entity_alias_attestations (entity_id, name_key, ref_kind, ref_id) VALUES (?, ?, ?, ?)');
+  for (const r of refs) insert.run(entityId, nameKey, r.kind, r.id);
+}
 
 /**
  * Re-points the review mentions of entity `loserId` to `survivorId` (a merge); returns how many moved. A
@@ -350,7 +384,9 @@ function keyFree(store: Store, root: string, kind: EntityKind, key: string, rows
  * those that become self-pairs or duplicates). Names (ruling 5): the loser's public aliases join the
  * survivor's; its name joins them only when publicly attested — an upload-only name stays on the loser row as an upload-only alias. A public loser merged into an
  * upload-only survivor swaps names with it (survivor id kept). The human action and its feedback
- * event are `mergeEntitiesAsUser` (`feedback/actions.ts`).
+ * event are `mergeEntitiesAsUser` (`feedback/actions.ts`). Council round 10, privacy/F16: "publicly attested" is the
+ * export's rule (`exportExcluded`: upload-derived or exposed records do not attest), and each moved reference keeps the
+ * name it was written with (`keepAttestedNames`), so it attests the loser's name (an alias now), never the survivor's.
  */
 export function mergeEntities(
   store: Store,
@@ -371,11 +407,16 @@ export function mergeEntities(
     if (l0.mergedIntoId) throw new EntityConflictError(`entity '${l0.id}' was already merged into '${l0.mergedIntoId}'`);
     const at = (opts.now ?? new Date()).toISOString();
 
-    const loserUploadOnly = entityIsUploadOnly(store, l0.id);
-    const survivorUploadOnly = entityIsUploadOnly(store, s0.id);
+    // Judged by the export's exclusion (council round 10, privacy/F16): a name only exposed records attest is not public.
+    const excluded = exportExcluded(store);
+    const loserUploadOnly = entityIsUploadOnly(store, l0.id, excluded);
+    const survivorUploadOnly = entityIsUploadOnly(store, s0.id, excluded);
     const uploadRefs = [
-      ...new Set([...(loserUploadOnly ? derivedRefs(store, l0.id) : []), ...(survivorUploadOnly ? derivedRefs(store, s0.id) : [])]),
+      ...new Set([...(loserUploadOnly ? derivedRefs(store, l0.id, excluded) : []), ...(survivorUploadOnly ? derivedRefs(store, s0.id, excluded) : [])]),
     ];
+    // What each reference attested before the merge moves it (the loser's, and the survivor's own when they swap names).
+    const loserRefs = entityReferences(store, l0.id);
+    const survivorRefs = entityReferences(store, s0.id);
 
     const repointed: Record<string, number> = {};
     for (const t of ENTITY_ID_TABLES) {
@@ -404,6 +445,10 @@ export function mergeEntities(
       keyFree(store, root, s0.kind, l0.nameKey, [s0.id, l0.id]) &&
       keyFree(store, root, l0.kind, s0.nameKey, [s0.id, l0.id]);
     const survivorName = swap ? { name: l0.name, nameKey: l0.nameKey } : { name: s0.name, nameKey: s0.nameKey };
+    keepAttestedNames(store, loserRefs, s0.id, l0.nameKey);
+    if (swap) keepAttestedNames(store, survivorRefs, s0.id, s0.nameKey);
+    // The loser's earlier names (its aliases from renames) keep who attested them, on the survivor now (round 11).
+    run('INSERT OR IGNORE INTO entity_alias_attestations (entity_id, name_key, ref_kind, ref_id) SELECT ?, name_key, ref_kind, ref_id FROM entity_alias_attestations WHERE entity_id = ?', s0.id, l0.id);
     const keys = new Set([survivorName.nameKey]);
     const aliases: string[] = [];
     const add = (n: string) => {
@@ -490,14 +535,20 @@ export function renameEntity(
     if (key === e.nameKey) {
       return { entity: repo.update(e.id, { name, updatedAt: at }), previousName: e.name, aliasUploadOnly: false, uploadRefs: [] };
     }
-    const uploadOnly = entityIsUploadOnly(store, e.id);
-    const uploadRefs = uploadOnly ? [...new Set(derivedRefs(store, e.id))] : [];
+    const excluded = exportExcluded(store);
+    const uploadOnly = entityIsUploadOnly(store, e.id, excluded);
+    const uploadRefs = uploadOnly ? [...new Set(derivedRefs(store, e.id, excluded))] : [];
     const aliases = e.aliases.filter((a) => entityNameKey(a) !== key);
     if (!uploadOnly && !aliases.some((a) => entityNameKey(a) === e.nameKey)) aliases.push(e.name);
     const holder = repo.list({ rootWorkspaceId: e.rootWorkspaceId, kind: e.kind, nameKey: key })[0];
     if (holder && survivorOf(store, holder).id !== e.id) {
       throw new EntityConflictError(`another ${e.kind} entity is already named '${holder.name}' (${holder.id}); merge them instead`);
     }
+    // The references that attested the previous name keep attesting it (an alias, or a merged row's name; round 11),
+    // and a reference a merge moved here that attested it attests the name the user gave it now too (round 10).
+    const previous = entityReferences(store, e.id).filter((r) => (r.nameKey ?? e.nameKey) === e.nameKey);
+    keepAliasAttestations(store, previous, e.id, e.nameKey);
+    store.db.prepare('UPDATE entity_reference_names SET name_key = ? WHERE entity_id = ? AND name_key = ?').run(key, e.id, e.nameKey);
     if (holder) {
       // A merged row of this entity holds the name: it takes the previous name instead.
       repo.update(holder.id, { nameKey: `\u0000rename:${holder.id}` });
@@ -527,17 +578,29 @@ export function renameEntity(
 // ---------------------------------------------------------------------------
 // names for cards (KS-4)
 
-export type EntityNameView = { name: string; uploadOnly: boolean; /** The merged row holding an upload-only alias. */ entityId?: string };
+export type EntityNameView = {
+  name: string;
+  uploadOnly: boolean;
+  /**
+   * What a response serving the name lists in its retrieval results, whatever its status now (council round 13,
+   * privacy/F16): a merged row's id (the row judges its own name), or the name's own reference (`entityNameRef`) for an
+   * alias kept on the entity, so a later classification of what attests the served name exposes the reader.
+   */
+  ref: RetrievalResultRef;
+};
 
 /**
  * Display name and aliases of an entity of the scope's tree with their upload status (ruling 5), for
- * cards and expansions: public aliases from `aliases`, upload-only aliases from merged rows. A
- * response that shows an upload-only name must list that row's id (or the entity id) in its
- * retrieval `results` and carry the upload flag.
+ * cards and expansions: the aliases in `aliases` and the names of merged rows, each judged by the references written
+ * with it (`entityNameIsUploadOnly`). A response that shows a name lists its `ref` in its retrieval `results` and
+ * carries the upload flag when it is upload-only.
  */
 export function entityNames(store: Store, scope: KnowledgeScope, id: string): { entity: Entity; uploadOnly: boolean; aliases: EntityNameView[] } {
   const entity = getEntity(store, scope, id);
-  const aliases: EntityNameView[] = entity.aliases.map((name) => ({ name, uploadOnly: false }));
+  // An alias is judged by the references written with it, like any name (council round 11, privacy/F16).
+  const aliases: EntityNameView[] = entity.aliases.map((name) => ({
+    name, uploadOnly: entityNameIsUploadOnly(store, entity.id, name), ref: entityNameRef(store, entity.id, name),
+  }));
   const keys = new Set([entity.nameKey, ...entity.aliases.map(entityNameKey)]);
   const merged = store.db
     .prepare(
@@ -549,7 +612,7 @@ export function entityNames(store: Store, scope: KnowledgeScope, id: string): { 
     const row = knowledgeRepos(store).entities.get(rowId)!;
     if (keys.has(row.nameKey)) continue;
     keys.add(row.nameKey);
-    aliases.push(entityIsUploadOnly(store, row.id) ? { name: row.name, uploadOnly: true, entityId: row.id } : { name: row.name, uploadOnly: false });
+    aliases.push({ name: row.name, uploadOnly: entityIsUploadOnly(store, row.id), ref: { id: row.id, kind: 'entity' } });
   }
   return { entity, uploadOnly: entityIsUploadOnly(store, entity.id), aliases };
 }

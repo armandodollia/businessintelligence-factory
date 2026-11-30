@@ -24,8 +24,9 @@ import { cleanReason, FlowFeedbackError } from '../flows/feedback.js';
 import { NO_OFFLINE_MODEL, offlineModel } from '../harness/offline.js';
 import type { ExtraToolHandler, ToolResult } from '../harness/tools/handlers.js';
 import type { ToolInput } from '../harness/tools/registry.js';
-import { fenceEvidence, redactServed } from '../knowledge/trust.js';
+import { recommendationRead } from '../knowledge/promptReads.js';
 import { agentMdOf } from '../market/panel.js';
+import { fencedRecommendation } from '../market/panelRounds.js';
 import { loadPrompt, renderTemplate } from '../prompts/index.js';
 import { recordPromptVersion } from '../prompts/store.js';
 import { recordHarnessDecision, runAgent, throwIfAborted, type ResearchDeps } from '../research/deps.js';
@@ -96,11 +97,10 @@ function readers(store: Store, workspaceId: string): Persona[] {
 /** The read prompt: the recommendation fenced as untrusted data, and the question for an own or a competitor's stakeholder. */
 function readPrompt(store: Store, template: string, rec: Recommendation, persona: Persona, scope: string): string {
   const rival = isRival(persona);
-  const text = redactServed(store, rec.workspaceId, `Title: ${rec.title}\n\n${rec.summary}`);
   return renderTemplate(template, {
     scope,
     recommendation_id: rec.id,
-    recommendation: fenceEvidence(rec.id, text),
+    recommendation: fencedRecommendation(store, rec.workspaceId, rec.id, rec),
     question: rival
       ? `Imagine ${scope}, your rival, did this. How would your company respond: ignore it, watch it, copy it, or counter ` +
         'it? Say what would worry you about it and why.'
@@ -213,6 +213,8 @@ export async function runStakeholderReads(workspaceId: string, deps: ResearchDep
     const offline = holdsInternal(persona);
     const runModel = offline ? internalModel! : model;
     const version = recordPromptVersion(store, 'persona', `${systemPrompt}\n${template.text}`);
+    // The prompt carries the recommendation's text, so each run starts with its `recommendationRead`.
+    const promptReads = [recommendationRead(store, rec, `stakeholder read of ${rec.id}`, `${rec.title}\n${rec.summary}`)];
     let reason = 'no submit_stakeholder_read call';
     for (let attempt = 1; attempt <= READ_ATTEMPTS; attempt++) {
       if (attempt > 1 && runs >= cap) {
@@ -224,7 +226,9 @@ export async function runStakeholderReads(workspaceId: string, deps: ResearchDep
       let runId: string | undefined;
       try {
         const outcome = await runAgent(deps, {
-          kind: 'work', role: 'persona', workspaceId, round: 1, attempt, prompt, systemPrompt, model: runModel, needsBrowser: false, promptVersion: version,
+          kind: 'work', role: 'persona', workspaceId, round: 1, attempt, prompt, systemPrompt, model: runModel, needsBrowser: false, promptVersion: version, promptReads,
+          // The system prompt is the stakeholder's agent.md: every Decision of the run is internal from its start.
+          promptSources: { personas: [persona] },
           ...(offline ? { offline: true } : {}),
           onStart: (ctx) => {
             runId = ctx.agentRunId;

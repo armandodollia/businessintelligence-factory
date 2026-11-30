@@ -13,7 +13,7 @@ npx tsx scripts/smoke.ts [mode] [providers]
 - Without a mode it runs `worker`, `browser`, `knowledge`, `flows` and `interview`. The other modes
   run only when named.
 - Modes: `worker`, `browser`, `knowledge`, `flows`, `persona-learning`, `stakeholders`,
-  `stakeholder-positions`, `user-persona`, `council`, `persona-panel`, `interview`.
+  `stakeholder-positions`, `user-persona`, `council`, `persona-panel`, `plants`, `interview`.
 - `--help` lists them and runs nothing.
 - Providers (optional, after the mode): `claude`, `codex`, `opencode`.
 
@@ -75,6 +75,12 @@ npx tsx scripts/smoke.ts [mode] [providers]
   and no other reader's and shows the text it read before and the text as it stands now, that the
   rulings are stored and the earlier round is kept, that the third pass starts no run, and that the
   recommendations route serves the panel.
+- **`plants`** (only when named): only Claude is enabled, so the worker and the reviewer are both on
+  `BIF_SMOKE_CLAUDE_MODEL`. One small task (the council mode's pricing page) runs through the real
+  review loop, then one planted defect (`figure`, on its finding's claim) is reviewed. It checks that
+  the plant run is a tagged audit run on that model, that its prompt holds the planted claim and not
+  the stored one, that no output table changed, that the plant and its review have a verdict, and that
+  the decisions route does not list the plant run. It needs the task to end verified first.
 - **`interview`**: an interview round-trip over HTTP with the claude CLI as interviewer.
 
 ## The knowledge flow

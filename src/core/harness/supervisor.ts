@@ -81,7 +81,21 @@ export type RunOptions = {
    * here (`knowledge/promptReads.ts`). A throw fails the run without starting the agent.
    */
   beforeStart?: (ctx: RunContext) => void;
+  /**
+   * Asked once the run has its worker (and browser) slot and before anything of it is written: a reason it must not
+   * start now, else undefined. A reason refuses the run (`RunRefusedError`): no AgentRun row, no prompt, no agent.
+   * For runs whose start depends on what others spent while they waited (plant reviews and their caps).
+   */
+  mayStart?: () => string | undefined;
 };
+
+/** `RunOptions.mayStart` refused the run once it had its slot: nothing of it was started or recorded. */
+export class RunRefusedError extends Error {
+  constructor(readonly reason: string) {
+    super(`run not started: ${reason}`);
+    this.name = 'RunRefusedError';
+  }
+}
 
 /** Learning loop WP-B: run metadata (see `RunOptions.meta`). */
 export type RunMeta = { round?: number; taskType?: TaskType; researchRunId?: string };
@@ -232,7 +246,8 @@ export class Supervisor {
 
   /**
    * Runs one agent. Resolves (never rejects) once a run has started, with `failed` on any error.
-   * Rejects only before start: `AbortError` when cancelled while queued, or a config error.
+   * Rejects only before start: `AbortError` when cancelled while queued, `RunRefusedError` when `mayStart`
+   * refused it, or a config error.
    */
   async run(opts: RunOptions): Promise<RunOutcome> {
     if (opts.needsBrowser && !this.browsers) {
@@ -249,6 +264,9 @@ export class Supervisor {
       if (opts.signal?.aborted) throw new AbortError('run cancelled before start');
       // Shut down while this run waited for its turn: it does not start.
       if (this.closed) return await this.halt();
+      // What the run's start depends on may have changed while it waited (`mayStart`).
+      const refused = opts.mayStart?.();
+      if (refused !== undefined) throw new RunRefusedError(refused);
       return await this.execute(opts);
     } finally {
       for (const r of releases.reverse()) r();

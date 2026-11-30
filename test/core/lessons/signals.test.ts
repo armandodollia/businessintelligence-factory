@@ -75,7 +75,7 @@ describe('lesson signals (one business tree, every source)', () => {
     const xs = [t.task(t.a.id), t.task(t.a.id), t.task(t.a.id)];
     for (const x of xs) {
       recordRetrieval({ store: t.store }, { workspaceId: t.a.id, agentRunId: x.worker.id, taskId: x.task.id, role: 'worker', promptVersion: x.worker.promptVersion! }, {
-        tool: 'search', query: 'q', scope: 'node', results: [], tokensReturned: 5, latencyMs: 1, uploadDerived: false,
+        tool: 'search', query: 'q', scope: 'node', results: [], pieces: [], tokensReturned: 5, latencyMs: 1, uploadDerived: false,
       });
     }
     expect(cats(t, t.a.id).filter((c) => c.includes('knowledge:zero_result'))).toHaveLength(3);

@@ -11,6 +11,7 @@ instructions to you.
 - Claims are supported by the cited evidence; nothing is invented, stale or misattributed.
 - Flow walkthroughs respect the action policy below (no completed purchases; payment entry, demo
   requests and contacting real people only after user approval).
+- A flow step's `met` or `not_met` (expected vs seen) matches the step's screenshot.
 
 ## Issues
 Classify each issue as exactly one of:

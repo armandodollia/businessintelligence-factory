@@ -213,7 +213,10 @@ An adjustment that rests on a statement is internal. These stay out of the defau
 - every decision of an `own_stakeholders` task (worker, reviewer, harness) and feedback on it;
 - all stakeholder statements, questions, reads and stakeholder feedback events (position changes
   among them);
-- the record of a combine run;
+- every decision of a run whose prompt holds internal text: a stakeholder read run, a combine run and
+  every learning run of a stakeholder (its profile, reactions and statements are internal). Such a run is
+  marked before it starts, so what it logs is internal from its first decision, even if it stops halfway;
+  a learning run recorded before that mark existed counts by the same rule;
 - your ratings of, and your include overrides on, an own stakeholder or a former colleague, whatever
   decision they belong to.
 

@@ -7,6 +7,7 @@ import { isAuditRun, taskExperiment } from '../learning/runTags.js';
 import { promptVersion } from '../prompts/index.js';
 import { recordRunPrompt } from '../prompts/store.js';
 import { recordHarnessDecision, runAgent, throwIfAborted, type ResearchDeps } from '../research/deps.js';
+import { reviewRunAccess } from '../research/reviewAccess.js';
 import { failureReason, reviewSlice, reviewerRunInput, taskOutputIds } from '../research/reviewLoop.js';
 import type { Store } from '../store/db.js';
 import type { ReviewIssueRecord } from '../learning/types.js';
@@ -210,7 +211,7 @@ async function runMembers(
           { ...deps, signal: seat.controller.signal },
           {
             kind: 'review', role: 'reviewer', workspaceId: task.workspaceId, task, round: round.round, attempt: 1,
-            prompt: input.prompt, systemPrompt, model: { provider: member.provider, model: member.model }, needsBrowser: false,
+            prompt: input.prompt, systemPrompt, model: { provider: member.provider, model: member.model }, ...reviewRunAccess(task),
             promptVersion: promptVersion(systemPrompt), runTags: { councilRoundId: roundId, councilMember: member.name },
             onStart: () => markStarted(),
             ...(member.effort !== undefined ? { effort: member.effort } : {}),
@@ -301,6 +302,16 @@ function failureOf(stage: CouncilStage, reviews: MemberReview[]): string | undef
   return undefined;
 }
 
+/**
+ * The part of a council member's review prompt that depends on the round: the round note (from the second review of
+ * the current work) and the issues of earlier rounds; empty in its first review. The one builder of it, for the
+ * council round, the plant reviews and the replay's council arms, so a measuring run reads what production read in
+ * that round (R2; review signals council round 7).
+ */
+export function councilRoundSections(store: Store, task: Pick<Task, 'id' | 'workspaceId'>, round: number): string {
+  return [councilRoundNote(round, reviewOfCurrentWork(store, task, round)), earlierIssuesSection(store, task, round)].filter(Boolean).join('\n\n');
+}
+
 /** Runs one council round of `stage` for the task and records it. See the header for the rules. */
 export async function councilStep(deps: ResearchDeps, taskId: string, round: number, stage: CouncilStage): Promise<CouncilStepResult> {
   const { store, config } = deps;
@@ -312,7 +323,7 @@ export async function councilStep(deps: ResearchDeps, taskId: string, round: num
   // What today's reviewer is started with, plus what depends on the round (nothing in round 1): the round
   // note and the issues of earlier rounds. They are in the review prompt, so that a member's system
   // prompt, and with it its prompt version, is the same in every round.
-  const input = reviewerRunInput(deps, task, round, {}, [councilRoundNote(round, reviewOfWork), earlierIssuesSection(store, task, round)].filter(Boolean).join('\n\n'));
+  const input = reviewerRunInput(deps, task, round, {}, councilRoundSections(store, task, round));
   const unavailable = new Map(stage.members.flatMap((m) => {
     const why = memberUnavailable(config, m);
     return why === undefined ? [] : [[m.name, why] as const];

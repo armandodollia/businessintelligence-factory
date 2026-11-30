@@ -82,6 +82,8 @@ export type KnowledgeReadDeps = {
   files?: ArtifactBytes;
   /** Reviewer / escalation runs: the task's review slice (`reviewSlice`, research/reviewLoop.ts). */
   slice?: ReviewSlice;
+  /** Planted-defect audits: a plant run's overlay (`ReadEnv.overlay`). */
+  overlay?: ReadEnv['overlay'];
   now?: Date;
 };
 
@@ -143,13 +145,13 @@ function cardOutput(
 ): ReadOutput {
   // A line too big for a page on its own comes back as { text, cut: true, full } (never skipped).
   const items: PageItem[] = cardPageLines(card).map((l, i) => ({
-    value: l.text, refs: l.refs, upload: l.upload, ...(recover ? { recover: () => recover(i) } : {}),
+    value: l.text, refs: l.refs, upload: l.upload, pieces: l.pieces, ...(recover ? { recover: () => recover(i) } : {}),
   }));
   const page = assemblePage({
-    key, cursor, budget, itemsKey: 'lines', header: card.header, headerRefs: card.headerRefs, headerUpload: card.headerUpload,
+    key, cursor, budget, itemsKey: 'lines', header: card.header, headerRefs: card.headerRefs, headerUpload: card.headerUpload, headerPieces: card.headerPieces,
     notes: env.pageNotes, items, again: env.again,
   });
-  return { data: page.data, results: page.results, uploadDerived: page.uploadDerived, truncated: page.truncated, query, scopeLabel };
+  return { data: page.data, results: page.results, pieces: page.pieces, uploadDerived: page.uploadDerived, truncated: page.truncated, query, scopeLabel };
 }
 
 /** Runs one knowledge read for `caller` (see module doc). Never throws for caller errors. */
@@ -171,6 +173,7 @@ export function knowledgeRead(deps: KnowledgeReadDeps, caller: ReadCaller, tool:
     store, config: deps.config, role: caller.role, scope, now: deps.now ?? new Date(),
     ...(caller.model ? { provider: caller.model.provider } : {}),
     ...(deps.slice ? { slice: deps.slice } : {}),
+    ...(deps.overlay ? { overlay: deps.overlay } : {}), // planted-defect audits: a plant run's overlay
     mode: input.scope ?? 'node',
     // Stakeholder positions: a run of a task that follows former colleagues on the web is served no internal persona text.
     ...(readerFollows(store, caller.taskId) ? { withholdInternal: true } : {}),
@@ -288,7 +291,7 @@ export function knowledgeRead(deps: KnowledgeReadDeps, caller: ReadCaller, tool:
       ...(caller.promptVersion !== undefined ? { promptVersion: caller.promptVersion } : {}),
     },
     {
-      tool, query: out.query, scope: out.scopeLabel, results: out.results, tokensReturned: data.tokens as number,
+      tool, query: out.query, scope: out.scopeLabel, results: out.results, pieces: out.pieces, tokensReturned: data.tokens as number,
       truncated: out.truncated, relaxed: out.relaxed ?? false, latencyMs: performance.now() - started, uploadDerived,
     },
   );

@@ -5,6 +5,7 @@ import type { Store } from '../store/db.js';
 import { newId } from '../store/repos.js';
 import type { Decision, Finding, SymptomHypothesis } from '../types.js';
 import { isOutputUsable } from '../research/outputs.js';
+import { noteResave } from '../research/decisionsInEffect.js';
 import { sameTree } from '../workspace/tree.js';
 // knowledge store KS-3
 import { linkHypothesis } from '../knowledge/entityLinks.js';
@@ -46,7 +47,10 @@ export const saveHypothesisHandler: ExtraToolHandler = async (ctx, raw, deps) =>
         : { taskId: undefined, taskRound: undefined, status: 'unverified' as const };
     const sameEvidence = JSON.stringify([...prior.evidence].sort()) === JSON.stringify([...evidence].sort());
     if (prior.confidence === input.confidence && sameEvidence) {
-      store.symptomHypotheses.update(prior.id, tracking);
+      store.transaction(() => {
+        store.symptomHypotheses.update(prior.id, tracking);
+        noteResave(store, ctx, prior.id); // a retry's re-save is its own (review signals round 14 follow-up)
+      });
       return { ok: true, data: { hypothesisId: prior.id, duplicate: true } };
     }
     // A correction (e.g. after review): persist the new confidence / evidence and log it as a revision.

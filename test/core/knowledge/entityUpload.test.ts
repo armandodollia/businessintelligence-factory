@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { listFeedback } from '../../../src/core/feedback/events.js';
 import { FeedbackActionError, mergeEntitiesAsUser, renameEntityAsUser } from '../../../src/core/feedback/actions.js';
 import { companyEntity, entityNames, listMergeSuggestions, mergeEntities, renameEntity, resolveEntity, resolveEntityDetailed } from '../../../src/core/knowledge/entities.js';
-import { entityIsUploadOnly, entityReferences, itemIsUploadDerived, mergeSuggestionIsUploadOnly } from '../../../src/core/knowledge/provenance.js';
+import { entityIsUploadOnly, entityNamePiece, entityReferences, itemIsUploadDerived, mergeSuggestionIsUploadOnly } from '../../../src/core/knowledge/provenance.js';
 import { addRelation } from '../../../src/core/knowledge/relations.js';
 import { recordRetrieval, runIsUploadExposed } from '../../../src/core/knowledge/retrievalLog.js';
 import { scopeFor } from '../../../src/core/knowledge/scope.js';
@@ -115,9 +115,12 @@ describe('entityIsUploadOnly (ruling 5: resolved at check time, no stored flag)'
     expect(itemIsUploadDerived(s, hidden.id)).toBe(true);
     expect(itemIsUploadDerived(s, pub.id)).toBe(false);
     const ctx = { workspaceId: 'ws_a', role: 'worker' as const };
-    const entry = (id: string) => ({ tool: 'get_card' as const, query: id, scope: 'node', results: [{ id, kind: 'entity' }], tokensReturned: 5, latencyMs: 1, uploadDerived: false });
-    recordRetrieval({ store: s }, { ...ctx, agentRunId: 'arun_pub' }, entry(pub.id));
-    recordRetrieval({ store: s }, { ...ctx, agentRunId: 'arun_hidden' }, entry(hidden.id));
+    // A card renders the entity's name: its piece is the name's reference (council round 16).
+    const entry = (e: { id: string; name: string }) => ({
+      tool: 'get_card' as const, query: e.id, scope: 'node', results: [{ id: e.id, kind: 'entity' }], pieces: [entityNamePiece(s, e.id, e.name)], tokensReturned: 5, latencyMs: 1, uploadDerived: false,
+    });
+    recordRetrieval({ store: s }, { ...ctx, agentRunId: 'arun_pub' }, entry(pub));
+    recordRetrieval({ store: s }, { ...ctx, agentRunId: 'arun_hidden' }, entry(hidden));
     expect(runIsUploadExposed(s, 'arun_pub')).toBe(false);
     expect(runIsUploadExposed(s, 'arun_hidden')).toBe(true);
     // Merge suggestions follow the same rule.
@@ -156,7 +159,7 @@ describe('upload-only names on merge and rename', () => {
     expect(entityIsUploadOnly(s, pub.id)).toBe(false); // the survivor's own name stays public
     expect(entityNames(s, sc, pub.id)).toMatchObject({
       uploadOnly: false,
-      aliases: [{ name: 'Project Falcon', uploadOnly: true, entityId: hidden.id }],
+      aliases: [{ name: 'Project Falcon', uploadOnly: true, ref: { id: hidden.id, kind: 'entity' } }],
     });
     // Status is kept even after the upload-derived fact becomes unusable or a public record names the survivor.
     fact(s, 'fnd_pub2', 'ws_a', { entityId: pub.id, evidence: ['art_pub'] });
@@ -169,8 +172,8 @@ describe('upload-only names on merge and rename', () => {
     expect(entityIsUploadOnly(s, hidden.id)).toBe(true);
     expect(entityIsUploadOnly(s, pub.id)).toBe(false);
     expect(entityNames(s, sc, top.id).aliases).toEqual([
-      { name: 'Globex', uploadOnly: false },
-      { name: 'Project Falcon', uploadOnly: true, entityId: hidden.id },
+      { name: 'Globex', uploadOnly: false, ref: { id: expect.stringMatching(/^enr_[0-9A-Z]{26}$/), kind: 'entity_name' } },
+      { name: 'Project Falcon', uploadOnly: true, ref: { id: hidden.id, kind: 'entity' } },
     ]);
   });
 
@@ -210,7 +213,7 @@ describe('upload-only names on merge and rename', () => {
     expect(r.entity).toMatchObject({ name: 'Competitor X', aliases: [] });
     expect(resolveEntity(s, sc, { kind: 'competitor', name: 'Project Falcon' }).id).toBe(hidden.id);
     expect(entityNames(s, sc, hidden.id).aliases).toEqual([
-      { name: 'Project Falcon', uploadOnly: true, entityId: expect.stringMatching(/^ent_/) },
+      { name: 'Project Falcon', uploadOnly: true, ref: { id: expect.stringMatching(/^ent_/), kind: 'entity' } },
     ]);
     // Still upload-only as a whole (every reference is upload-derived).
     expect(entityIsUploadOnly(s, hidden.id)).toBe(true);

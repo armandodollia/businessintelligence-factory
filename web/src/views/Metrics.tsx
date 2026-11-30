@@ -4,6 +4,7 @@ import {
   type ChartedMetric, type MetricsFilter, type MetricsGroupBy, type MetricsPoint, type MetricsReport,
 } from '../logic/metrics.js';
 import { formatRate, formatTokens, formatUsd } from '../logic/usage.js';
+import { ReviewerCatchRate } from './PlantedDefects.js'; // planted-defect audits
 
 /** Learning loop WP-G: metrics over time and per role / task type / prompt version / model. */
 export function Metrics({ wsId }: { wsId: string }) {
@@ -44,6 +45,7 @@ export function Metrics({ wsId }: { wsId: string }) {
           <KnowledgeSection r={r} />
         </>
       )}
+      <ReviewerCatchRate wsId={wsId} since={m.filter.since} until={m.filter.until} />
       <ExportExclusions wsId={wsId} />
     </div>
   );

@@ -365,15 +365,28 @@ describe('KS-2 export exclusion × KS-3 upload-only entities, through the tools 
     );
     expect(hs).toMatchObject({ saved: false, candidates: [{ flags: expect.arrayContaining(['upload']) }] });
     expect(runIsUploadExposed(env.store, c2.agentRunId)).toBe(true);
-    // A public, usable fact on the same entity attests the name: the decision is exported again.
-    const pubFact = data<{ findingId: string; entityId: string }>(
+    // A usable fact on the same entity saved by that exposed run does not attest the name for the export (review
+    // signals council round 8, privacy/F16: an exposed task's output is excluded like an upload-derived one).
+    const exposedFact = data<{ findingId: string; entityId: string }>(
       await env.handle(c2, 'save_finding', {
         claim: 'Project Falcon launches in June', subject: 'x', evidence: [pub.artifactId], entity: { id: saved.entityId }, relation: 'new',
       }),
     );
+    expect(exposedFact.entityId).toBe(saved.entityId);
+    env.store.findings.update(exposedFact.findingId, { status: 'verified' });
+    // Since council round 14 (direction A) the read rule is the export's own: the name stays upload-only at read time too.
+    expect(entityIsUploadOnly(env.store, saved.entityId)).toBe(true);
+    expect(exported()).not.toContain(note.decisionId);
+    // A public, usable fact of a run that read no upload attests the name: the decision is exported again.
+    const c3 = ctxFor(task(env.store));
+    const pub3 = await saveText(env, c3, 'news: Project Falcon launches in June');
+    const pubFact = data<{ findingId: string; entityId: string }>(
+      await env.handle(c3, 'save_finding', {
+        claim: 'Project Falcon ships in June', subject: 'x', evidence: [pub3.artifactId], entity: { id: saved.entityId }, relation: 'new',
+      }),
+    );
     expect(pubFact.entityId).toBe(saved.entityId);
     env.store.findings.update(pubFact.findingId, { status: 'verified' });
-    expect(entityIsUploadOnly(env.store, saved.entityId)).toBe(false);
     expect(exported()).toContain(note.decisionId);
   });
 });

@@ -132,7 +132,7 @@ export function buildInterviewPromptWithReads(ws: Workspace, store: Store, dataD
   const results = [...new Map(drill.refs.map((r) => [r.id, r])).values()];
   return {
     prompt,
-    reads: [{ query: 'interview drill-down', scope: 'node', results, tokensReturned: estimateTokens(drill.lines.join('\n')), uploadDerived: anyUploadDerived(store, results) }],
+    reads: [{ query: 'interview drill-down', scope: 'node', results, pieces: [], tokensReturned: estimateTokens(drill.lines.join('\n')), uploadDerived: anyUploadDerived(store, results) }],
   };
 }
 
@@ -177,6 +177,7 @@ function drillDownSection(store: Store, workspaceId: string, symptoms: Symptom[]
     for (const [symptomId, items] of hyps) {
       const s = byId.get(symptomId);
       lines.push(`- Symptom "${s?.title ?? symptomId}" (id ${symptomId}):`);
+      if (s) refs.push({ id: s.id, kind: 'record' }); // its title is shown (council round 16 audit)
       for (const { hypothesis: h, verifiedFindings } of items) {
         lines.push(`  - Hypothesis (${h.confidence}% confidence): ${clip(h.hypothesis)}`);
         refs.push({ id: h.id, kind: 'record' });

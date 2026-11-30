@@ -38,6 +38,7 @@ import type { Finding } from '../types.js';
 import { rootOf } from '../workspace/tree.js';
 import { factFreshness } from './facts.js';
 import { NO_TEXT_ERROR } from './factTools.js';
+import { PLANT_RUN_SQL } from '../learning/plants/store.js'; // planted-defect audits
 
 export type KnowledgeMetricsFilter = {
   /** Any node of the business tree. */
@@ -200,6 +201,12 @@ type RetrievalRow = {
   taskType: string | null;
 };
 
+/**
+ * SQL (0/1): the run id column `col` is not a plant run's (planted-defect audits, design
+ * 2026-11-26-review-signals-design.md §3.8 rule 5): plant runs' reads are logged but leave the metrics.
+ */
+const notPlantRun = (col: string): string => `(${col} IS NULL OR ${col} NOT IN (SELECT pr.id FROM agent_runs pr WHERE ${PLANT_RUN_SQL('pr')}))`;
+
 /** Retrieval rows of the scope with their distinct used items and task type. */
 function retrievalRows(store: Store, s: Scope): RetrievalRow[] {
   const w = windowSql(s, 'e.created_at');
@@ -211,7 +218,7 @@ function retrievalRows(store: Store, s: Scope): RetrievalRow[] {
               (SELECT COUNT(DISTINCT u.item_id) FROM retrieval_uses u WHERE u.retrieval_event_id = e.id) AS used,
               t.type AS taskType
        FROM retrieval_events e LEFT JOIN tasks t ON t.id = e.task_id
-       WHERE e.workspace_id IN (${inList(s.ids)})${w.sql}
+       WHERE e.workspace_id IN (${inList(s.ids)}) AND ${notPlantRun('e.agent_run_id')}${w.sql}
        ORDER BY e.rowid`,
     )
     .all(...s.ids, ...w.params) as RetrievalRow[];
@@ -362,7 +369,7 @@ function usageOf(store: Store, s: Scope, rows: RetrievalRow[]): KnowledgeMetrics
               SUM(input_tokens + cache_read_tokens + cache_write_tokens) AS input,
               SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens) AS total,
               SUM(COALESCE(cost_usd, cli_reported_cost_usd, 0)) AS cost
-       FROM agent_usage WHERE workspace_id IN (${inList(s.ids)})${w.sql}
+       FROM agent_usage WHERE workspace_id IN (${inList(s.ids)}) AND ${notPlantRun('run_id')}${w.sql}
        GROUP BY run_id, role, provider, model, prompt_version, task_id`,
     )
     .all(...s.ids, ...w.params) as Array<{ runId: string; role: string; model: string; pv: string; taskId: string | null; input: number; total: number; cost: number }>;
@@ -489,7 +496,7 @@ function signalsOf(store: Store, s: Scope, rows: RetrievalRow[]): KnowledgeSigna
       .prepare(
         `SELECT b.agent_run_id AS runId, json_extract(b.payload, '$.error') AS error, r.role AS role, r.prompt_version AS pv, r.task_id AS taskId
          FROM bus_events b LEFT JOIN agent_runs r ON r.id = b.agent_run_id
-         WHERE b.type = 'tool_call' AND b.workspace_id IN (${inList(s.ids)})
+         WHERE b.type = 'tool_call' AND b.workspace_id IN (${inList(s.ids)}) AND ${notPlantRun('b.agent_run_id')}
            AND json_extract(b.payload, '$.tool') = ? AND json_extract(b.payload, '$.ok') = 0${wb.sql}
          ORDER BY b.seq`,
       )

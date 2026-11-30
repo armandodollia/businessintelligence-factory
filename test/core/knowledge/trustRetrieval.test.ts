@@ -74,6 +74,22 @@ describe('trust: redactServed', () => {
     expect(redactServed(s, 'Q', 'root-secret-pw')).toBe('root-secret-pw'); // not this tree's secret
     expect(redactServed(s, 'Q', 'other-tree-pw')).toBe(REDACTED);
   });
+  // Council round 10, privacy/F15: stripping fence sequences after redaction used to put a split secret back together.
+  it('round 10, privacy/F15: a secret split by fence sequences or invisible characters is redacted, so no later strip puts it back together', () => {
+    const s = trees();
+    const splits = [
+      'root-sec<<<ret-pw', 'root->>>secret-pw', 'ro\u200Bot-secret-pw', 'root-secret\uFEFF-pw', 'root-se\uFF1C\uFF1C\uFF1Ccret-pw',
+      'root<<<-sec>>>ret\u2060-pw', 'root-s<<>>>><ecret-pw', 'r\uDB40\uDC41oot-secret-pw',
+    ].map((x) => JSON.parse(`"${x}"`) as string);
+    for (const split of splits) {
+      const served = redactServed(s, 'R', `before ${split} after`);
+      expect(stripFences(served), JSON.stringify(split)).not.toContain('root-secret-pw');
+      expect(fenceEvidence('art_1', served), JSON.stringify(split)).not.toContain('root-secret-pw');
+      expect(served, JSON.stringify(split)).toBe(`before ${REDACTED} after`);
+    }
+    // Text around a secret is left as it is; a lone fence run elsewhere stays for the fence to remove.
+    expect(redactServed(s, 'R', 'a <<< b root-secret-pw')).toBe(`a <<< b ${REDACTED}`);
+  });
 });
 
 describe('retrieval log (design §13)', () => {
@@ -90,7 +106,7 @@ describe('retrieval log (design §13)', () => {
     const ev = recordRetrieval({ store: s, events }, ctx, {
       tool: 'search', query: 'login with child-secret-pw', scope: 'node',
       results: [{ id: 'fnd_1', kind: 'fact' }, { id: 'chk_2', kind: 'passage' }],
-      tokensReturned: 120, truncated: true, latencyMs: 4, uploadDerived: false,
+      pieces: [], tokensReturned: 120, truncated: true, latencyMs: 4, uploadDerived: false,
     }, new Date(T0));
     expect(knowledgeRepos(s).retrievalEvents.get(ev.id)).toEqual({
       id: ev.id, workspaceId: 'D', rootWorkspaceId: 'R', agentRunId: 'arun_1', taskId: 'tsk_1', role: 'worker',
@@ -105,7 +121,7 @@ describe('retrieval log (design §13)', () => {
   it('logs prompt context and user reads; works without a bus', () => {
     const s = trees();
     const p = recordRetrieval({ store: s }, { workspaceId: 'R', role: 'user' }, {
-      tool: 'prompt_context', query: '', scope: 'tree', results: [], tokensReturned: 0, latencyMs: 0, uploadDerived: false,
+      tool: 'prompt_context', query: '', scope: 'tree', results: [], pieces: [], tokensReturned: 0, latencyMs: 0, uploadDerived: false,
     });
     expect(knowledgeRepos(s).retrievalEvents.get(p.id)).toMatchObject({ role: 'user', tool: 'prompt_context', resultCount: 0 });
     expect(knowledgeRepos(s).retrievalEvents.get(p.id)!.agentRunId).toBeUndefined();
@@ -113,7 +129,7 @@ describe('retrieval log (design §13)', () => {
 
   it('runIsUploadExposed: true once any read of the run returned upload-derived text', () => {
     const s = trees();
-    const entry = { tool: 'expand' as const, query: 'chk_1', scope: 'node', results: [{ id: 'chk_1', kind: 'chunk' }], tokensReturned: 10, latencyMs: 1 };
+    const entry = { tool: 'expand' as const, query: 'chk_1', scope: 'node', results: [{ id: 'chk_1', kind: 'chunk' }], pieces: [], tokensReturned: 10, latencyMs: 1 };
     recordRetrieval({ store: s }, ctx, { ...entry, uploadDerived: false });
     expect(runIsUploadExposed(s, 'arun_1')).toBe(false);
     recordRetrieval({ store: s }, { ...ctx, agentRunId: 'arun_2' }, { ...entry, uploadDerived: true });
@@ -136,8 +152,8 @@ describe('upload exposure resolved at check time (gate review fix)', () => {
     const s = trees();
     art(s, 'art_a');
     knowledgeRepos(s).chunks.insert({ id: 'chk_a', artifactId: 'art_a', workspaceId: 'R', seq: 0, headingPath: '', text: 't', charStart: 0, charEnd: 1, tokenEstimate: 1 });
-    recordRetrieval({ store: s }, ctx, { tool: 'expand', query: 'chk_a', scope: 'node', results: [{ id: 'chk_a', kind: 'chunk' }], tokensReturned: 5, latencyMs: 1, uploadDerived: false });
-    recordRetrieval({ store: s }, { ...ctx, agentRunId: 'arun_2' }, { tool: 'search', query: 'q', scope: 'node', results: [], tokensReturned: 1, latencyMs: 1, uploadDerived: false });
+    recordRetrieval({ store: s }, ctx, { tool: 'expand', query: 'chk_a', scope: 'node', results: [{ id: 'chk_a', kind: 'chunk' }], pieces: [], tokensReturned: 5, latencyMs: 1, uploadDerived: false });
+    recordRetrieval({ store: s }, { ...ctx, agentRunId: 'arun_2' }, { tool: 'search', query: 'q', scope: 'node', results: [], pieces: [], tokensReturned: 1, latencyMs: 1, uploadDerived: false });
     expect(runIsUploadExposed(s, 'arun_1')).toBe(false);
     s.profiles.insert({ workspaceId: 'R', data: { uploads: ['art_a'] } }); // later: the bytes were an internal upload
     expect(runIsUploadExposed(s, 'arun_1')).toBe(true);

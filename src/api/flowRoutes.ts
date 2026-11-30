@@ -45,6 +45,7 @@ import {
   revokeOverride,
 } from '../core/flows/feedback.js';
 import { currentOfLineage, flowSteps, FlowInputError, isPrimaryVariant, rankableFlows } from '../core/flows/flows.js';
+import { flowFrictionCounts } from '../core/flows/friction.js';
 import { explainPosition, nodeRanking, usablePersonaIds } from '../core/flows/rankings.js';
 import { flowRepos } from '../core/flows/repos.js';
 import { mentionCounts } from '../core/flows/reviews.js';
@@ -207,7 +208,7 @@ export function mountFlowRoutes(app: Hono, deps: FlowRouteDeps, workspace: (id: 
       const ranking = nodeRanking(store, config, ws.id, type.id, { ...(personaId ? { personaId } : {}), allVariants: variants === 'all' });
       return c.json({
         ...ranking,
-        ranked: ranking.ranked.map((f) => ({ ...f, subject: subjectOf(f.flow) })),
+        ranked: ranking.ranked.map((f) => ({ ...f, subject: subjectOf(f.flow), friction: flowFrictionCounts(store, f.flowId) })),
         overrides: nonRevokedOverrides(ws.id, type.id).map((o) => servedOverride(ws.id, o)),
         personas: [...usablePersonaIds(store, ws.id)].map(personaOf),
       });

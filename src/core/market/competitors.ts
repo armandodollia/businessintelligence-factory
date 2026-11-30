@@ -6,6 +6,8 @@ import { newId } from '../store/repos.js';
 import type { Competitor, CompetitorComparison, Decision } from '../types.js';
 // knowledge store KS-3
 import { linkCompetitor } from '../knowledge/entityLinks.js';
+import { keepBeforeResave } from '../research/resaves.js';
+import { noteResave } from '../research/decisionsInEffect.js';
 
 /** Competitor of a workspace by normalized name (case / whitespace insensitive). */
 export function findCompetitor(store: Store, workspaceId: string, name: string): Competitor | undefined {
@@ -54,6 +56,8 @@ export const saveCompetitorHandler: ExtraToolHandler = async (ctx, raw, deps) =>
 
   const result = store.transaction(() => {
     const prior = findCompetitor(store, ctx.workspaceId, input.name);
+    // Saved over another task's competitor: kept as it is until this task verifies it (review signals spec §4.4).
+    if (prior && owner) keepBeforeResave(store, { taskId: owner.id, itemType: 'competitor', itemId: prior.id, ownedByTask: prior.taskId === owner.id });
     if (prior) {
       const evidence = [...new Set([...prior.evidence, ...input.evidence])];
       const same =
@@ -73,6 +77,7 @@ export const saveCompetitorHandler: ExtraToolHandler = async (ctx, raw, deps) =>
             return p?.tool === 'save_competitor' && p.competitorId === prior.id && p.reused === true;
           });
         const reuse = keep && !recorded ? record(store, ctx, prior, input.evidence, { reused: true, unchanged: true }, 'decision') : undefined;
+        if (!keep) noteResave(store, ctx, prior.id); // a retry's re-save is its own (review signals round 14 follow-up)
         linkCompetitor(store, competitor, { agentRunId: ctx.agentRunId }); // knowledge store KS-3
         return { competitor, decision: reuse, duplicate: true };
       }
@@ -81,6 +86,7 @@ export const saveCompetitorHandler: ExtraToolHandler = async (ctx, raw, deps) =>
       patch.taskId = taskId; // a change without a task clears the owner (it is unverified)
       const competitor = store.competitors.update(prior.id, patch);
       const decision = same ? undefined : record(store, ctx, competitor, input.evidence, { revision: true, previous: { threat: prior.threat, directness: prior.directness, comparison: prior.comparison } });
+      if (same) noteResave(store, ctx, prior.id); // new evidence only: no judgment of its own
       linkCompetitor(store, competitor, { agentRunId: ctx.agentRunId }); // knowledge store KS-3
       return { competitor, decision, duplicate: false };
     }

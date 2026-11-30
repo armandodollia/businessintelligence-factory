@@ -12,10 +12,23 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach } from 'vitest';
+import { afterAll, afterEach, beforeEach, inject } from 'vitest';
 import { installRealBrowserGuard, setGuardedTest, takeRealBrowserAttempts } from './realBrowserGuard.js';
+import { makeFileDir, pointTempAt, removeFileDir } from './tempRoot.js';
 
 installRealBrowserGuard();
+
+// This file's temporary folder, inside the run's (`test/globalSetup.ts`): everything the file makes with
+// `os.tmpdir()` goes there, and it is removed once the file is done (registered first, so it runs last).
+const runTmpRoot = inject('bifTestTmpRoot');
+if (runTmpRoot) {
+  const fileTmp = makeFileDir(runTmpRoot);
+  pointTempAt(fileTmp);
+  afterAll(() => {
+    const problem = removeFileDir(fileTmp, runTmpRoot);
+    if (problem) console.warn(`[bif test temp] ${problem}`);
+  });
+}
 
 const claudeHome = mkdtempSync(join(tmpdir(), 'bif-test-claude-'));
 process.env.CLAUDE_CONFIG_DIR = join(claudeHome, 'config');

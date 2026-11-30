@@ -44,6 +44,7 @@ import { rootOf } from '../workspace/tree.js';
 import { experimentRunFilter } from './experimentFilter.js';
 import { originRunOfRating, ratingOriginIndex } from './promptMetrics.js';
 import { usageByRun } from './usage.js';
+import { runServing } from '../harness/servedRuns.js';
 
 export const METRICS_GROUP_BYS = ['role', 'task_type', 'prompt_version', 'model'] as const;
 export type MetricsGroupBy = (typeof METRICS_GROUP_BYS)[number];
@@ -360,6 +361,7 @@ export function metricsReport(store: Store, opts: MetricsReportOptions): Metrics
     attempts.set(row.runId, { n: Number(row.n), rl: Number(row.rl) });
   }
   const failures = new Map<string, number>();
+  const serving = runServing(store);
   for (const run of runById.values()) {
     const at = attempts.get(run.id);
     const counted = add(run.startedAt, attrOf(run), (a) => {
@@ -369,7 +371,8 @@ export function metricsReport(store: Store, opts: MetricsReportOptions): Metrics
       a.rateLimited += at?.rl ?? 0;
     });
     if (counted && run.status === 'failed') {
-      const reason = run.failureReason ?? '(no reason recorded)';
+      // A plant run's or withheld research's reason is never served (`runServing`).
+      const reason = serving.failureReason(run) ?? '(no reason recorded)';
       failures.set(reason, (failures.get(reason) ?? 0) + 1);
     }
   }

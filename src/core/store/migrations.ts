@@ -1712,4 +1712,356 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX persona_panel_reads_rec ON persona_panel_reads (recommendation_id);
   `,
+  // 31: planted defects (design 2026-11-26-review-signals-design.md §7). A plant is one deterministic change
+  // to one field of one output of a verified task, reviewed in a replay of that task's final review round
+  // (`planted_defects`); each reviewer of the replay (the single reviewer, or each blocking council member)
+  // is one `plant_reviews` row. A plant run carries the plant id in `agent_runs.audit_id` (ids `plnt_…`),
+  // so no column is added to runs or Decisions. JSON columns: plant_reviews.model, locating_issue, issues.
+  // Repositories: `learning/plants/store.ts`.
+  `
+  CREATE TABLE planted_defects (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    root_workspace_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    task_type TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    field TEXT NOT NULL,
+    mutator TEXT NOT NULL,
+    variant TEXT,
+    before_text TEXT NOT NULL,
+    after_text TEXT NOT NULL,
+    seed TEXT NOT NULL,
+    reviewed_by TEXT NOT NULL,
+    status TEXT NOT NULL,
+    verdict TEXT,
+    reason TEXT,
+    trigger TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    retro_id TEXT,
+    created_at TEXT NOT NULL,
+    ended_at TEXT
+  );
+  CREATE INDEX planted_defects_root ON planted_defects (root_workspace_id, created_at);
+  CREATE INDEX planted_defects_item ON planted_defects (item_id, field, mutator);
+
+  CREATE TABLE plant_reviews (
+    id TEXT PRIMARY KEY,
+    plant_id TEXT NOT NULL,
+    member TEXT,
+    lens TEXT,
+    model TEXT NOT NULL,
+    prompt_version TEXT,
+    run_id TEXT,
+    decision_id TEXT,
+    score REAL,
+    pass_threshold REAL NOT NULL,
+    verdict TEXT,
+    locating_issue TEXT,
+    issues TEXT NOT NULL DEFAULT '[]',
+    outcome_id TEXT,
+    created_at TEXT NOT NULL,
+    ended_at TEXT
+  );
+  CREATE INDEX plant_reviews_plant ON plant_reviews (plant_id);
+  CREATE INDEX plant_reviews_run ON plant_reviews (run_id);
+  `,
+  // 32: evidence-changed flags and seeded research runs (design 2026-11-26-review-signals-design.md §4, §7).
+  // A flag says that an item (recommendation, symptom hypothesis, segment persona, competitor, flow
+  // version) cites a finding version or an artifact that changed after the item was made. One row per
+  // (item, cited id, cause, cause key); `chain` is JSON ChainLink[] with ids only, never text. A seeded
+  // research run (`seeded_by` = the flag id) holds the re-synthesis task queued before it starts: it has
+  // no orchestrator rounds. Repositories: `evidenceFlags/store.ts`; `seeded_by` is mapped in `store/repos.ts`.
+  `
+  CREATE TABLE evidence_flags (
+    id TEXT PRIMARY KEY,
+    root_workspace_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    item_version INTEGER,
+    cited_id TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    cause_key TEXT NOT NULL,
+    chain TEXT NOT NULL,
+    replacement_id TEXT,
+    action TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    resolution TEXT,
+    upload_derived INTEGER NOT NULL DEFAULT 0,
+    task_id TEXT,
+    pipeline_id TEXT,
+    feedback_event_id TEXT,
+    actor TEXT,
+    outcome_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+  );
+  CREATE UNIQUE INDEX evidence_flags_once ON evidence_flags (item_id, cited_id, cause, cause_key);
+  CREATE INDEX evidence_flags_open ON evidence_flags (root_workspace_id, status);
+  CREATE INDEX evidence_flags_item ON evidence_flags (item_type, item_id);
+
+  ALTER TABLE research_runs ADD COLUMN seeded_by TEXT;
+  `,
+  // 33: expectations on flow steps (design 2026-11-26-review-signals-design.md §5, §7). What a first-time
+  // user would expect to see after the step's action (`expected`, written by the worker before acting),
+  // whether that held (`expectation`: met | partly | not_met) and, when it did not, the kind of mismatch
+  // (`mismatch`: asked_more | extra_step | cost_or_plan | missing_option | different_result | error | other).
+  // Existing rows keep NULL ("not recorded"); nothing is backfilled. `stepsHash` does not cover them.
+  // Mapped in `flows/repos.ts`.
+  `
+  ALTER TABLE flow_steps ADD COLUMN expected TEXT;
+  ALTER TABLE flow_steps ADD COLUMN expectation TEXT;
+  ALTER TABLE flow_steps ADD COLUMN mismatch TEXT;
+  `,
+  // 34: upload provenance of filled expectations (review signals design §8, council round 1 privacy/F1).
+  // A confirming walk writes its expectations onto a version another task saved; when that walk was
+  // upload-exposed, the text it wrote is upload-derived, and so is the flow (`itemIsUploadDerived`).
+  // Sticky like every upload flag.
+  `
+  ALTER TABLE flow_steps ADD COLUMN expected_upload_derived INTEGER NOT NULL DEFAULT 0;
+  CREATE TRIGGER flow_steps_expected_upload_sticky BEFORE UPDATE OF expected_upload_derived ON flow_steps
+    WHEN old.expected_upload_derived = 1 AND new.expected_upload_derived IS NOT 1
+    BEGIN SELECT RAISE(ABORT, 'upload_derived is sticky'); END;
+  `,
+  // 35: internal runs (review signals council round 4, correctness/F13 = privacy/F8). A run whose prompt
+  // holds internal stakeholder text (a stakeholder read, a combine run, a persona learning run shown
+  // statements) is tagged before it starts, so every Decision it records is internal from the first one,
+  // even when the run never writes the record that used to mark it (it crashed, or an export ran meanwhile).
+  `
+  ALTER TABLE agent_runs ADD COLUMN internal INTEGER NOT NULL DEFAULT 0;
+  `,
+  // 36: what a task's save overwrote (review signals council round 6, correctness/F22). Persona and competitor saves
+  // update their row in place (a persona also rewrites its agent.md files). The first time a task overwrites a row
+  // another task saved, the row as it was (`row`: the raw columns as JSON, `path` '') and every file the save is
+  // about to write (`path`, `content` base64, NULL when there was none) are kept here; when the task ends without
+  // verifying that item they are put back (`research/resaves.ts`), so an unverified or failed re-synthesis leaves
+  // the old item untouched (spec §4.4). The rows of a task are deleted when it ends.
+  `
+  CREATE TABLE resave_snapshots (
+    task_id TEXT NOT NULL,
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    path TEXT NOT NULL DEFAULT '',
+    row TEXT,
+    content TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (task_id, item_id, path)
+  );
+  `,
+  // 37: who wrote an artifact's served labels (review signals council round 8, privacy/F10). Every write of a served
+  // label (title, description, source URL, flow, step, note) by a capture or by `describe_artifact` records the run
+  // and task that wrote it and a hash of the value (never the text), through `ArtifactStore.writeLabels`; the export's
+  // exclusion treats an artifact whose row still serves a label an upload-exposed run or task wrote as that task's
+  // output (`itemIsExposedOutput`, spec §8).
+  `
+  CREATE TABLE artifact_label_writes (
+    artifact_id TEXT NOT NULL,
+    field TEXT NOT NULL,
+    value_sha256 TEXT NOT NULL,
+    agent_run_id TEXT,
+    task_id TEXT,
+    written_at TEXT NOT NULL
+  );
+  CREATE INDEX artifact_label_writes_by_run ON artifact_label_writes (agent_run_id);
+  CREATE INDEX artifact_label_writes_by_task ON artifact_label_writes (task_id);
+  `,
+  // 38: the planted field's value when a plant was made, as a hash (review signals council round 9, correctness
+  // advice): right before its run starts, a plant checks that the planted output is the same item, saved by the same
+  // task, with that value, and ends skipped otherwise (`learning/plants/run.ts`). NULL for plants made before.
+  `
+  ALTER TABLE planted_defects ADD COLUMN field_sha256 TEXT;
+  `,
+  // 39: a confirming walk of a version another task verified (review signals council round 10, correctness/F24). Its
+  // confirmation (`confirms`, `confirmed_at`, `is_primary`) waits here until the walk's task verifies, and the steps
+  // whose missing expectations it filled (`filled_seqs`, JSON) are cleared again when the task does not verify (it
+  // fails, ends unverified, is requeued or is an experiment arm): spec §4.4, the old item is left untouched.
+  `
+  CREATE TABLE flow_task_confirms (
+    task_id TEXT NOT NULL, flow_id TEXT NOT NULL,
+    confirms INTEGER NOT NULL DEFAULT 0, confirmed_at TEXT, is_primary INTEGER,
+    filled_seqs TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (task_id, flow_id)
+  );
+  `,
+  // 40: the name a reference was written with (review signals council round 10, privacy/F16). A merge moves the
+  // loser's references to the survivor (`mergeEntities`); each keeps the name key it attested (`ref_kind`, `ref_id`
+  // as `entityReferences` names the reference; `entity_id` the entity it points at since). A reference attests an
+  // entity's name only when it was written with it, so a merge never makes the survivor's name public.
+  `
+  CREATE TABLE entity_reference_names (
+    ref_kind TEXT NOT NULL, ref_id TEXT NOT NULL, entity_id TEXT NOT NULL, name_key TEXT NOT NULL,
+    PRIMARY KEY (ref_kind, ref_id, entity_id)
+  );
+  `,
+  // 41: when a task's status became verified (review signals council round 10, correctness/F2), in the decisions'
+  // order: the rowid of the last Decision recorded at that transition, set by the transition itself (a trigger, so
+  // every writer of the status sets it). A re-walk's captures count from it (`evidenceFlags/sweep.ts`), never from a
+  // run attached to the task later (a plant, an audit). Verified tasks before this migration get the last Decision
+  // recorded by the time their own runs (no plant or audit run) ended.
+  `
+  ALTER TABLE tasks ADD COLUMN verified_seq INTEGER;
+  CREATE TRIGGER tasks_verified_seq_update AFTER UPDATE OF status ON tasks
+    WHEN new.status = 'verified' AND old.status IS NOT 'verified'
+    BEGIN UPDATE tasks SET verified_seq = (SELECT COALESCE(MAX(rowid), 0) FROM decisions) WHERE id = new.id; END;
+  CREATE TRIGGER tasks_verified_seq_insert AFTER INSERT ON tasks
+    WHEN new.status = 'verified'
+    BEGIN UPDATE tasks SET verified_seq = (SELECT COALESCE(MAX(rowid), 0) FROM decisions) WHERE id = new.id; END;
+  UPDATE tasks SET verified_seq = (
+    SELECT MAX(d.rowid) FROM decisions d WHERE d.created_at <= (
+      SELECT MAX(r.ended_at) FROM agent_runs r WHERE r.task_id = tasks.id AND r.audit_id IS NULL
+    )
+  ) WHERE status = 'verified';
+  `,
+  // 42: the order of verifications (review signals council round 11, correctness/F2). Two tasks verified between the
+  // same two Decisions share `verified_seq`; `verified_tick` is strictly increasing per transition to verified (max + 1
+  // in the transition's own statement, unique), so a re-walk's captures sort by (`verified_seq`, `verified_tick`)
+  // (`evidenceFlags/sweep.ts`). Tasks verified before it are ticked in the order of `verified_seq`, then of their rows.
+  `
+  ALTER TABLE tasks ADD COLUMN verified_tick INTEGER;
+  UPDATE tasks SET verified_tick = (
+    SELECT COUNT(*) FROM tasks t2 WHERE t2.verified_seq IS NOT NULL
+      AND (t2.verified_seq < tasks.verified_seq OR (t2.verified_seq = tasks.verified_seq AND t2.rowid <= tasks.rowid))
+  ) WHERE verified_seq IS NOT NULL;
+  CREATE UNIQUE INDEX tasks_verified_tick ON tasks (verified_tick);
+  DROP TRIGGER tasks_verified_seq_update;
+  DROP TRIGGER tasks_verified_seq_insert;
+  CREATE TRIGGER tasks_verified_seq_update AFTER UPDATE OF status ON tasks
+    WHEN new.status = 'verified' AND old.status IS NOT 'verified'
+    BEGIN UPDATE tasks SET verified_seq = (SELECT COALESCE(MAX(rowid), 0) FROM decisions),
+      verified_tick = (SELECT COALESCE(MAX(verified_tick), 0) + 1 FROM tasks) WHERE id = new.id; END;
+  CREATE TRIGGER tasks_verified_seq_insert AFTER INSERT ON tasks
+    WHEN new.status = 'verified'
+    BEGIN UPDATE tasks SET verified_seq = (SELECT COALESCE(MAX(rowid), 0) FROM decisions),
+      verified_tick = (SELECT COALESCE(MAX(verified_tick), 0) + 1 FROM tasks) WHERE id = new.id; END;
+  `,
+  // 43: provisional expectation fills, per walk (review signals council round 11, correctness/F24). A confirming walk of
+  // a version another task verified keeps what it would fill here (one row per step), not on the version's steps, so
+  // another walk is never blocked from keeping its own; the walk's `save_flow` result reads its rows
+  // (`flowSteps(store, flowId, taskId)`). When the walk verifies, its rows fill the steps that still have no
+  // expectation (the first verified walk wins), else they are deleted (`settleFlowConfirms`). Fills of migration 39
+  // (`filled_seqs`, written onto the steps) move here and off the steps.
+  `
+  CREATE TABLE flow_task_fills (
+    task_id TEXT NOT NULL, flow_id TEXT NOT NULL, seq INTEGER NOT NULL,
+    expected TEXT NOT NULL, expectation TEXT NOT NULL, mismatch TEXT, agent_run_id TEXT, filled_at TEXT,
+    PRIMARY KEY (task_id, flow_id, seq)
+  );
+  INSERT INTO flow_task_fills (task_id, flow_id, seq, expected, expectation, mismatch, filled_at)
+    SELECT c.task_id, c.flow_id, s.seq, s.expected, s.expectation, s.mismatch, c.confirmed_at
+    FROM flow_task_confirms c JOIN json_each(c.filled_seqs) j JOIN flow_steps s ON s.flow_id = c.flow_id AND s.seq = j.value
+    WHERE s.expected IS NOT NULL AND s.expectation IS NOT NULL;
+  UPDATE flow_steps SET expected = NULL, expectation = NULL, mismatch = NULL WHERE EXISTS (
+    SELECT 1 FROM flow_task_confirms c JOIN json_each(c.filled_seqs) j WHERE c.flow_id = flow_steps.flow_id AND j.value = flow_steps.seq);
+  ALTER TABLE flow_task_confirms DROP COLUMN filled_seqs;
+  `,
+  // 44: who wrote a step's expected text (review signals council round 11, privacy/F1, orchestrator direction). The run
+  // and task that wrote it (a new or replacing version's walk, a confirming walk's fill when it verified, a replay's
+  // fill) are kept on the step, and its upload status is judged when it is read or exported, from those writers under
+  // the export's one exclusion rule (`flowExpectationsUploadDerived`), so a writer
+  // classified upload-exposed after the save (an upload of identical bytes, a prompt read judged later) makes the text
+  // upload-derived. `expected_upload_derived` (34) stays a sticky "true" shortcut of rows written before. Steps written
+  // before name the version's own task.
+  `
+  ALTER TABLE flow_steps ADD COLUMN expected_run_id TEXT;
+  ALTER TABLE flow_steps ADD COLUMN expected_task_id TEXT;
+  UPDATE flow_steps SET expected_task_id = (SELECT task_id FROM flows WHERE flows.id = flow_steps.flow_id) WHERE expected IS NOT NULL;
+  `,
+  // 45: who wrote what a flag's chain served (review signals council round 11, privacy/F10, orchestrator direction).
+  // Whenever a chain is served or a person acts on a flag, the runs and tasks that wrote the labels it serves then are
+  // kept here (ids only: an artifact's label writers, an item's or a finding's task), and the export judges them under
+  // its exclusion when it reads an event on the flag (`flagServesUpload`), so a writer classified upload-exposed after
+  // the person read the chain (and after its label was replaced) still keeps the reason in the app.
+  `
+  CREATE TABLE evidence_flag_served_writers (
+    flag_id TEXT NOT NULL, writer_id TEXT NOT NULL,
+    PRIMARY KEY (flag_id, writer_id)
+  );
+  `,
+  // 46: the references that attested an entity's earlier name (review signals council round 11, privacy/F16,
+  // orchestrator direction). A rename keeps here, for the previous name (an alias now, or a merged row's name), every
+  // reference that attested it, and a merge moves the loser's rows to the survivor; with `entity_reference_names` (40)
+  // every name of an entity is judged by the references written with it (`nameUploadStatus`), under the export's
+  // exclusion at export time. Being in `aliases` never makes a name public; a name nothing attests is upload-only.
+  `
+  CREATE TABLE entity_alias_attestations (
+    entity_id TEXT NOT NULL, name_key TEXT NOT NULL, ref_kind TEXT NOT NULL, ref_id TEXT NOT NULL,
+    PRIMARY KEY (entity_id, name_key, ref_kind, ref_id)
+  );
+  `,
+  // 47: where a task's last requeue cut its Decisions (review signals council round 12, correctness/F24 and F2): the
+  // rowid of the last Decision when its status went back to `queued` (a trigger, like 41, so every writer of the status
+  // sets it). A requeue runs the task's round again from the start and clears its staged confirmations, so its runs'
+  // records up to here belong to an abandoned attempt: a Walk again flag never resolves from them and the sweep never
+  // reads their screenshots (`research/decisionsInEffect.ts`). Tasks requeued before this migration have none.
+  `
+  ALTER TABLE tasks ADD COLUMN requeued_seq INTEGER;
+  CREATE TRIGGER tasks_requeued_seq AFTER UPDATE OF status ON tasks
+    WHEN new.status = 'queued' AND old.status IS NOT 'queued'
+    BEGIN UPDATE tasks SET requeued_seq = (SELECT COALESCE(MAX(rowid), 0) FROM decisions) WHERE id = new.id; END;
+  `,
+  // 48: opaque references of an entity's names as served (review signals council round 14, privacy/F21). A card lists
+  // an alias it serves in its retrieval results by this id (`entityNameRef`), which resolves to the name's attestations
+  // like the round 13 form `<entity id>#<name key>` did, without the name's text in the id (the default export carries
+  // result ids as they are, and a name can equal a site password configured later).
+  `
+  CREATE TABLE entity_name_refs (
+    id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, name_key TEXT NOT NULL,
+    UNIQUE (entity_id, name_key)
+  );
+  `,
+  // 49: every requeue that abandons an attempt, with its round (review signals council round 14 follow-up). A requeue
+  // at a worker step runs the step again from the start, so the round's saves up to it are the abandoned attempt's
+  // (`research/decisionsInEffect.ts`: they are no current outputs, `abandonedSave`). A requeue at the review step
+  // resumes the review over what the worker saved, so it abandons nothing and is not recorded (47 recorded it). The
+  // round keeps a requeue of round 2 from abandoning round 1's saves; every requeue is kept, not only the last. 47's
+  // column moves here.
+  `
+  CREATE TABLE task_requeues (task_id TEXT NOT NULL, round INTEGER NOT NULL, through_seq INTEGER NOT NULL);
+  CREATE INDEX task_requeues_task ON task_requeues (task_id, round);
+  INSERT INTO task_requeues (task_id, round, through_seq) SELECT id, round, requeued_seq FROM tasks WHERE requeued_seq IS NOT NULL;
+  DROP TRIGGER tasks_requeued_seq;
+  ALTER TABLE tasks DROP COLUMN requeued_seq;
+  CREATE TRIGGER tasks_requeued AFTER UPDATE OF status ON tasks
+    WHEN new.status = 'queued' AND old.status IS NOT 'queued'
+      AND new.step IS NOT 'review' AND (new.step IS NOT NULL OR new.result IS NULL)
+    BEGIN INSERT INTO task_requeues (task_id, round, through_seq) VALUES (new.id, new.round, (SELECT COALESCE(MAX(rowid), 0) FROM decisions)); END;
+  `,
+  // 50: a task's saves held for its resumed review (review signals council round 15, correctness/F22). A requeue puts
+  // a persona or competitor the task saved over back to its last verified state (36: the task may never run again). At
+  // the review step the review resumes over what the worker saved, so the task's row (`row`, `path` '') and the files
+  // its save wrote (`path`, `content` base64, NULL when there was none) are held here, with the row as the requeue put
+  // it back (`base`). When the review resumes they are applied again if the row is still as the requeue left it (no
+  // other task saved over it meanwhile), else dropped (`research/resaves.ts`). Deleted when the task ends.
+  `
+  CREATE TABLE resave_holds (
+    task_id TEXT NOT NULL,
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    path TEXT NOT NULL DEFAULT '',
+    row TEXT,
+    base TEXT,
+    content TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (task_id, item_id, path)
+  );
+  `,
+  // 51: what a read served, by opaque references to the exact pieces (review signals council round 15, direction A2;
+  // privacy/F10, privacy/F16). Every label write gets an id (`alw_`, older rows one each now), and each logged read keeps
+  // the pieces it served (`retrieval_pieces`, JSON, one row per read, written with it: `retrieval_events` is
+  // append-only): the label writes and captures behind each served artifact's labels, the reference of each served
+  // entity name (`enr_`), each served step's expected text. The retrieval replay judges a read by those
+  // (`knowledge/retrievalLog.ts`), so a caption replaced or an entity renamed after the read keeps the provenance of what
+  // the reader got. Reads logged before have no row: they are judged by the current labels and names.
+  `
+  ALTER TABLE artifact_label_writes ADD COLUMN id TEXT;
+  UPDATE artifact_label_writes SET id = 'alw_' || upper(hex(randomblob(13)));
+  CREATE UNIQUE INDEX artifact_label_writes_id ON artifact_label_writes (id);
+  CREATE TABLE retrieval_pieces (retrieval_event_id TEXT PRIMARY KEY, pieces TEXT NOT NULL);
+  CREATE TRIGGER retrieval_pieces_no_update BEFORE UPDATE ON retrieval_pieces
+    BEGIN SELECT RAISE(ABORT, 'retrieval_pieces is append-only'); END;
+  `,
 ];

@@ -1,6 +1,7 @@
 import type { SQLInputValue } from 'node:sqlite';
 import type { BusEvent } from '../events.js';
 import type { Store } from '../store/db.js';
+import { NOT_A_PLANT_RUN } from '../policy/policyEvents.js';
 import { redactSecrets } from '../store/redact.js';
 
 /**
@@ -96,6 +97,8 @@ export type BusEventQuery = {
   afterSeq?: number;
   /** Default 200, max 1000. */
   limit?: number;
+  /** Planted-defect audits (review signals design §3.8): leave out the events of plant runs (what a served list does). */
+  excludePlantRuns?: boolean;
 };
 
 type Row = {
@@ -128,6 +131,7 @@ export function listBusEvents(store: Store, q: BusEventQuery): StoredBusEvent[] 
     where.push('seq > ?');
     params.push(q.afterSeq);
   }
+  if (q.excludePlantRuns) where.push(NOT_A_PLANT_RUN);
   const limit = Math.min(Math.max(1, Math.floor(q.limit ?? 200)), 1000);
   params.push(limit);
   const rows = store.db

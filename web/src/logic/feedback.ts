@@ -59,6 +59,9 @@ export const FEEDBACK_KIND_LABELS: Record<FeedbackKind, string> = {
   stakeholder_read_reaction: 'stakeholder read reaction',
   // stakeholder positions
   stakeholder_position_change: 'stakeholder position changed',
+  // review signals WP-B: evidence-changed flags
+  evidence_flag_dismiss: 'evidence change: still holds',
+  evidence_flag_resynthesize: 'evidence change: re-synthesis queued',
 };
 
 const short = (v: unknown, max = 80): string => {

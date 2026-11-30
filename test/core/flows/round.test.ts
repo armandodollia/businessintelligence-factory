@@ -368,8 +368,10 @@ describe('ranking round', () => {
     const [run] = t.store.agentRuns.list({ role: 'persona' });
     expect(runIsUploadExposed(t.store, run!.id)).toBe(true);
     const reads = knowledgeRepos(t.store).retrievalEvents.list({ agentRunId: run!.id });
-    expect(reads).toHaveLength(1);
+    // The flows shown, and the persona whose agent.md is the system prompt.
+    expect(reads).toHaveLength(2);
     expect(reads[0]!.resultIds.filter((r) => r.kind === 'flow')).toHaveLength(3);
+    expect(reads[1]!.resultIds).toEqual([{ id: 'per_smb', kind: 'persona' }]);
 
     // A run shown only public flows is not.
     const p = setup((c) => void (c.flows = { maxFocusedComparisons: 0 }));
@@ -379,6 +381,36 @@ describe('ranking round', () => {
     p.answer(firstWins);
     await runFlowRanking('ws_a', p.deps);
     expect(runIsUploadExposed(p.store, p.store.agentRuns.list({ role: 'persona' })[0]!.id)).toBe(false);
+  });
+
+  it('a sitting of a persona that rests on an upload is upload-exposed; what it logged stays out of the default export', async () => {
+    const t = setup((c) => void (c.flows = { maxFocusedComparisons: 0 }));
+    t.store.artifacts.insert({ id: 'art_up', workspaceId: 'ws_a', kind: 'upload', path: 'p/up', sha256: 'h_up', mime: 'text/plain', capturedAt: T0 });
+    const MARK = 'ZEBRAUPLOADMARK';
+    const profile = Object.fromEntries(PERSONA_FIELDS.map((f) => [f, { value: `${f}: ${MARK}`, confidence: 0.7, evidence: ['art_up'] }]));
+    t.persona('smb', { profile });
+    t.persona('ops');
+    t.flow('Acme');
+    t.flow('Globex');
+    t.answer(firstWins);
+    const answering = t.state.pick;
+    // The persona restates what its agent.md says in a judgment call that cites nothing.
+    t.state.pick = (req) => {
+      const script = answering(req);
+      if (!script || !req.systemPrompt.includes(MARK)) return script;
+      return async (tools) => {
+        await tools.call('log_decision', { what: `As one who knows ${MARK}`, why: 'my profile', confidence: 0.5 });
+        await script(tools);
+      };
+    };
+    await runFlowRanking('ws_a', t.deps);
+    const runs = t.store.agentRuns.list({ role: 'persona' });
+    expect(runs).toHaveLength(2);
+    const smb = (id: string) => t.store.decisions.list({ agentRunId: id }).some((d) => JSON.stringify(d.payload).includes(MARK));
+    for (const r of runs) expect(runIsUploadExposed(t.store, r.id), r.id).toBe(smb(r.id));
+    expect(runs.filter((r) => smb(r.id))).toHaveLength(1);
+    expect(exportTrainingData('ws_a', { store: t.store }, true)).toContain(MARK);
+    expect(exportTrainingData('ws_a', { store: t.store })).not.toContain(MARK);
   });
 
   it('review counts and audience-dependent answers resting on an upload-derived mention make the persona run upload-exposed', async () => {
@@ -596,8 +628,8 @@ describe('ranking round: failures, cap and summary (review fix round 1)', () => 
   it("a persona whose agent.md cannot be built fails alone: the other persona's verdicts are stored and the failure is recorded", async () => {
     const t = setup((c) => void (c.flows = { maxFocusedComparisons: 0 }));
     t.persona('smb');
-    // The agent.md would be written under a regular file: building it throws.
-    t.persona('bad', { agentMdPath: join(t.dir, 'bif.db', 'bad.md') });
+    // A stored profile field that is not text: compiling its agent.md from the row throws.
+    t.persona('bad', { profile: { goals: { value: 42 as never, confidence: 0.5, evidence: [] } } });
     t.flow('Acme');
     t.flow('Globex');
     t.flow('Initech');

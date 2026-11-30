@@ -30,8 +30,10 @@ import type { BifConfig } from '../config/schema.js';
 import { councilMemberOf, councilReviewedTaskIds, councilRounds, type CouncilRound } from '../council/store.js';
 import { escalationRequests, taskReruns } from '../escalation/context.js';
 import { actorOf, listFeedback, type FeedbackEvent } from '../feedback/events.js';
+import { flagEventForExport } from '../evidenceFlags/store.js';
 import { ratingsWithSignals } from '../feedback/signals.js';
 import { BUDGET_RUN_ID, budgetStatus } from '../harness/budget.js';
+import { hiddenReasonClass, runServing } from '../harness/servedRuns.js';
 import { knowledgeMetrics, knowledgeSignals } from '../knowledge/metrics.js';
 import { compareExperiment, listExperiments } from '../learning/experiments.js';
 import { rulesWithEffect } from '../learning/lessons/engine.js';
@@ -40,6 +42,7 @@ import { collectLessonSignals, failureClass, policyActionKey, safePart, treeIds 
 import { lessonRepos } from '../learning/lessons/store.js';
 import { listOutcomes, outcomeReport } from '../learning/outcomes.js';
 import { auditMisses, auditSummary, listAudits } from '../learning/reviewerAudit.js';
+import { plantMisses, plantRunIds, plantsSince, plantState } from '../learning/plants/store.js'; // planted-defect audits: counts only
 import { issueRecurrence, listReviewIssues } from '../learning/reviewIssues.js';
 import { runTags } from '../learning/runTags.js';
 import { panelViews } from '../market/panelView.js';
@@ -71,7 +74,7 @@ export type TreeBlock = { tree: string; tables: Record<string, unknown[]> };
  */
 export const QUERIES = {
   collectLessonSignals, listFeedback, ratingsWithSignals, listReviewIssues, issueRecurrence, listOutcomes, outcomeReport, listPolicyEvents,
-  knowledgeSignals, knowledgeMetrics, auditMisses, listAudits, auditSummary, listExperiments, compareExperiment, rulesWithEffect, usageByRun,
+  knowledgeSignals, knowledgeMetrics, auditMisses, plantMisses, plantsSince, listAudits, auditSummary, listExperiments, compareExperiment, rulesWithEffect, usageByRun,
   metricsReport, councilRounds, councilReviewedTaskIds, panelViews, collectInteractions, openInteractions, interactionStats, interactionGate,
   escalationRequests, taskReruns, budgetStatus, exportTrainingData,
 };
@@ -286,17 +289,21 @@ const runs: Builder = (ctx, root) => {
   const { store, q, withheld } = ctx;
   const ids = treeIds(store, root);
   const usage = new Map(q.usageByRun(store, ids).map((u) => [u.runId, u]));
+  // Planted-defect audits appear only as the audits section's counts (review signals design §3.8 rule 3):
+  // their runs, attempts and failure reasons are left out here.
+  const plantRuns = plantRunIds(store, ids);
+  const serving = runServing(store, withheld);
   const inTime = new Set<string>();
   const runRows = ids
     .flatMap((ws) => store.agentRuns.list({ workspaceId: ws }))
-    .filter((r) => inWindow(ctx, r.startedAt))
+    .filter((r) => inWindow(ctx, r.startedAt) && !plantRuns.has(r.id))
     .map((run) => {
       inTime.add(run.id);
       const tags = runTags(store, run.id);
       const member = councilMemberOf(store, run.id);
       const u = usage.get(run.id);
       // A run of withheld research says that it failed, never why (stakeholder design §7).
-      const served = withheld.servedRun(run);
+      const served = serving.run(run);
       return row({
         id: run.id,
         workspaceId: run.workspaceId,
@@ -333,7 +340,7 @@ const runs: Builder = (ctx, root) => {
     .flatMap((ws) => usageRepos(store).agentRunAttempts.list({ workspaceId: ws }))
     .filter((a) => inTime.has(a.runId))
     .map((a) => {
-      const served = withheld.servedAttempt(a);
+      const served = serving.attempt(a);
       return row({
         id: a.id, runId: a.runId, attempt: a.attempt, startedAt: a.startedAt, endedAt: a.endedAt, durationMs: msBetween(a.startedAt, a.endedAt),
         exitCode: a.exitCode, rateLimited: a.rateLimited, backoffMs: a.backoffMs, ...failure(served.failureReason),
@@ -345,13 +352,14 @@ const runs: Builder = (ctx, root) => {
 const tasks: Builder = (ctx, root) => {
   const { store, q } = ctx;
   const ids = treeIds(store, root);
+  const plantRuns = plantRunIds(store, ids); // a task's plant runs are no runs of it here (§3.8 rule 3)
   const taskRows = ids.flatMap((ws) => {
     const council = q.councilReviewedTaskIds(store, ws);
     return store.tasks
       .list({ workspaceId: ws })
       .filter((t) => inWindow(ctx, t.createdAt))
       .map((t) => {
-        const taskRuns = store.agentRuns.list({ taskId: t.id });
+        const taskRuns = store.agentRuns.list({ taskId: t.id }).filter((r) => !plantRuns.has(r.id));
         const firstRunAt = taskRuns.map((r) => r.startedAt).sort()[0];
         const lastRunEndedAt = taskRuns.flatMap((r) => (r.endedAt ? [r.endedAt] : [])).sort().at(-1);
         return row({
@@ -431,9 +439,11 @@ const reviewRounds: Builder = (ctx, root) => {
 const outcomes: Builder = (ctx, root) => {
   const { store, q } = ctx;
   const ids = treeIds(store, root);
+  // A plant run's outcome (on its own Decision) appears only in the audits section's counts (§3.8 rule 3).
+  const plantRuns = plantRunIds(store, ids);
   const rows = q
     .listOutcomes(store, { workspaceIds: ids, includeExperiments: true, ...(ctx.since ? { since: ctx.since } : {}) })
-    .filter((o) => inWindow(ctx, o.createdAt))
+    .filter((o) => inWindow(ctx, o.createdAt) && !(o.runId && plantRuns.has(o.runId)))
     .map((o) =>
       row({
         id: o.id, workspaceId: o.workspaceId, decisionId: o.decisionId, subjectType: o.subjectType === undefined ? undefined : safePart(o.subjectType), subjectId: idOrText(o.subjectId), runId: o.runId,
@@ -448,7 +458,8 @@ const outcomes: Builder = (ctx, root) => {
 };
 
 const lessonSignals: Builder = (ctx, root) => ({
-  signals: ctx.q.collectLessonSignals(ctx.store, root, windowOf(ctx), ctx.config).map((s) =>
+  // A plant signal names its plant: plants appear only in the audits section's counts (§3.8 rule 3).
+  signals: ctx.q.collectLessonSignals(ctx.store, root, windowOf(ctx), ctx.config).filter((s) => s.source !== 'plant').map((s) =>
     row({
       role: s.role, category: s.category, unit: s.unit, source: s.source, taskId: s.taskId, agentRunId: s.agentRunId, promptVersion: s.promptVersion,
       refId: s.refId, createdAt: s.createdAt,
@@ -500,8 +511,10 @@ const feedback: Builder = (ctx, root) => {
   const events = ids
     .flatMap((ws) => q.listFeedback(store, { workspaceId: ws }))
     .filter((e) => inWindow(ctx, e.createdAt))
-    .map((e) => {
-      const carried = gate.feedback(e);
+    .map((raw) => {
+      const carried = gate.feedback(raw);
+      // An action on a flag carries the flag's id and status, never the flag (as in the training export).
+      const e = flagEventForExport(raw);
       // The edited part of a profile has the interviewer's shape: nothing of it is copied (`profileChange`).
       const profile = e.kind === 'profile_edit';
       return row({
@@ -536,9 +549,12 @@ const siteClass = (site: string | undefined): string | undefined =>
 
 const policy: Builder = (ctx, root) => {
   const { store, q, config } = ctx;
+  // A plant run's denials (a read outside its review slice, a tool its role lacks) name the plant run:
+  // they are left out, as the lesson signals leave out every signal of a tagged run (§3.8 rule 3).
+  const plantRuns = plantRunIds(store, treeIds(store, root));
   const events = q
     .listPolicyEvents(store, { workspaceId: root, ...(ctx.since ? { since: ctx.since } : {}) })
-    .filter((e) => inWindow(ctx, e.createdAt))
+    .filter((e) => inWindow(ctx, e.createdAt) && !(e.agentRunId && plantRuns.has(e.agentRunId)))
     .map((e) =>
       row({
         id: e.id, workspaceId: e.workspaceId, agentRunId: e.agentRunId, taskId: e.taskId, role: e.role, kind: e.kind,
@@ -580,19 +596,15 @@ const knowledge: Builder = (ctx, root) => {
 const GROUP_TABLE: Record<MetricsGroupBy, string> = { role: 'byRole', task_type: 'byTaskType', model: 'byModel', prompt_version: 'byPromptVersion' };
 
 /**
- * The failures of the metrics report, each reason as its class and first line. The report groups the
- * runs by their whole reason, withheld research among them; a reason that is also the reason of a
- * withheld run is not carried: its runs are counted under the failure class alone, one row per class.
+ * The failures of the metrics report, each reason as its class and first line. A reason the report does not
+ * show (withheld research, a plant run: `runServing`) is counted under its failure class alone, one row per class.
  */
-function failuresByReason(ctx: SectionContext, root: string, failures: Array<{ reason: string; runs: number }>): unknown[] {
-  const { store, withheld } = ctx;
-  const hiddenReasons = new Set(
-    treeIds(store, root).flatMap((ws) => store.agentRuns.list({ workspaceId: ws }).flatMap((r) => (r.failureReason && withheld.run(r.id) ? [r.failureReason] : []))),
-  );
+function failuresByReason(failures: Array<{ reason: string; runs: number }>): unknown[] {
   const out: unknown[] = [];
   const byClass = new Map<string, number>();
   for (const f of failures) {
-    if (hiddenReasons.has(f.reason)) byClass.set(failureClass(f.reason), (byClass.get(failureClass(f.reason)) ?? 0) + f.runs);
+    const hidden = hiddenReasonClass(f.reason);
+    if (hidden !== undefined) byClass.set(hidden, (byClass.get(hidden) ?? 0) + f.runs);
     else out.push({ ...failure(f.reason), runs: f.runs });
   }
   for (const [cls, runs] of byClass) out.push({ failureClass: cls, runs });
@@ -608,7 +620,7 @@ const metrics: Builder = (ctx, root) => {
     totals: [first.totals],
     experiments: [first.experiments],
     byWeek: first.series,
-    failuresByReason: failuresByReason(ctx, root, first.failuresByReason),
+    failuresByReason: failuresByReason(first.failuresByReason),
     reviewIssuesByClass: first.reviewIssuesByClass,
     knowledgeByRole: first.knowledge.byGroup,
   };
@@ -670,7 +682,31 @@ const audits: Builder = (ctx, root) => {
         ),
       });
     });
-  return { audits: auditRows, summary: [q.auditSummary(all)], misses, experiments };
+  // Planted-defect audits (design 2026-11-26-review-signals-design.md §3.8 rule 3): counts only, never plant
+  // text or a plant run's prompt. `kind` is the mutator and `type` the item type (labels the tool writes).
+  const plantGroups = new Map<string, { kind: string; type: string; verdicts: string[] }>();
+  for (const p of q.plantsSince(store, root, ctx.since ?? '').filter((x) => inWindow(ctx, x.createdAt))) {
+    const g = plantGroups.get(`${p.mutator}:${p.itemType}`) ?? { kind: p.mutator, type: p.itemType, verdicts: [] };
+    g.verdicts.push(plantState(p)); // a queued plant is running, not failed
+    plantGroups.set(`${p.mutator}:${p.itemType}`, g);
+  }
+  const plants = [...plantGroups.values()].map((g) => {
+    const n = (v: string) => g.verdicts.filter((x) => x === v).length;
+    return row({
+      kind: g.kind, type: g.type, plants: g.verdicts.length, caught: n('caught'), noticed: n('noticed'), failedElsewhere: n('failed_elsewhere'),
+      missed: n('missed'), invalid: n('invalid'), skipped: n('skipped'), running: n('running'), failed: n('failed'),
+    });
+  });
+  // The misses as the lessons engine reads them (`plantMisses`), counted per mutator.
+  const missGroups = new Map<string, { misses: number; tasks: Set<string> }>();
+  for (const m of q.plantMisses(store, { rootWorkspaceId: root, ...(ctx.since ? { since: ctx.since } : {}) }).filter((x) => inWindow(ctx, x.createdAt))) {
+    const g = missGroups.get(m.mutator) ?? { misses: 0, tasks: new Set<string>() };
+    g.misses++;
+    g.tasks.add(m.taskId);
+    missGroups.set(m.mutator, g);
+  }
+  const plantMissCounts = [...missGroups.entries()].map(([kind, g]) => row({ kind, misses: g.misses, tasks: g.tasks.size }));
+  return { audits: auditRows, summary: [q.auditSummary(all)], misses, experiments, plants, plantMisses: plantMissCounts };
 };
 
 const personas: Builder = (ctx, root) => {
@@ -859,13 +895,14 @@ const texts: Builder = (ctx, root) => {
   const fail = (kind: string, id: string, message: string | undefined, hidden: boolean) => {
     if (message) failures.push(hidden ? { kind, id, withheld: true } : { kind, id, message });
   };
+  const plantRuns = plantRunIds(store, ids); // planted-defect audits: no failure text (§3.8 rule 3)
   for (const ws of ids) {
     for (const run of store.agentRuns.list({ workspaceId: ws })) {
-      if (!inWindow(ctx, run.startedAt)) continue;
+      if (!inWindow(ctx, run.startedAt) || plantRuns.has(run.id)) continue;
       fail('run', run.id, run.failureReason, withheld.run(run.id) || gate.privateTask(ws, run.taskId) || blocked(run.id));
     }
     for (const a of usageRepos(store).agentRunAttempts.list({ workspaceId: ws })) {
-      if (!inWindow(ctx, a.startedAt)) continue;
+      if (!inWindow(ctx, a.startedAt) || plantRuns.has(a.runId)) continue;
       fail('attempt', a.id, a.failureReason, withheld.run(a.runId) || gate.privateTask(ws, store.agentRuns.get(a.runId)?.taskId) || blocked(a.runId));
     }
     for (const t of store.tasks.list({ workspaceId: ws })) {

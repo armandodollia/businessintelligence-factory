@@ -14,6 +14,7 @@
  * - Open: newer than the `signalsThrough` of the person's user persona's latest run that ended
  *   `proposed` or `no_change`, not older than `windowDays`, and not `neutral`.
  */
+import { flagIdsOfEvent } from '../evidenceFlags/store.js';
 import { actorOf, listFeedback, type FeedbackEvent, type FeedbackKind } from '../feedback/events.js';
 import { UNIT_PROPOSAL_CRITERION } from '../feedback/signals.js';
 import { consumedThrough } from '../personas/signals.js';
@@ -128,6 +129,9 @@ export const STANCE_BY_KIND: Record<FeedbackKind, Stance | ((e: FeedbackEvent) =
   stakeholder_read_reaction: byReaction,
   // Recording that someone left, moved or returned is information about the world, not a judgment.
   stakeholder_position_change: 'neutral',
+  // Review signals WP-B: "still holds" keeps an item whose evidence changed; asking for its re-synthesis judges nothing yet.
+  evidence_flag_dismiss: 'accept',
+  evidence_flag_resynthesize: 'neutral',
 };
 
 /** Fields of `afterJson` shown in a detail line, when their value is an enum, a number or a boolean. */
@@ -148,10 +152,14 @@ function ratingValue(v: unknown): string {
   return '(value)';
 }
 
-/** Id-like strings an event rests on: the target id's parts and `…Id` fields of `afterJson`. */
+/**
+ * Id-like strings an event rests on: the target id's parts, `…Id` fields of `afterJson`, and the evidence-changed
+ * flags it acts on (`flagIdsOfEvent`: the chain shown to the person, which the privacy check reads).
+ */
 function eventRefs(e: FeedbackEvent): string[] {
   const out = new Set(e.targetId.split(':').filter(Boolean));
   for (const [k, v] of Object.entries(after(e))) if (k.endsWith('Id') && typeof v === 'string' && v) out.add(v);
+  for (const id of flagIdsOfEvent(e)) out.add(id);
   return [...out];
 }
 

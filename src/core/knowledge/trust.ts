@@ -5,9 +5,12 @@
  * fenced with `fenceEvidence`, and the response carries `content_trust: CONTENT_TRUST`. The fence
  * sequences are removed from the content first, so evidence can neither close its fence early nor
  * forge another one. Identity secrets are redacted from everything served (`redactServed`) — and
- * from everything indexed (KS-1 ingest applies `redactServed` before writing chunks).
+ * from everything indexed (KS-1 ingest applies `redactServed` before writing chunks). The redaction matches a secret
+ * even with fence characters interleaved (`store/redact.ts`, council round 10, privacy/F15), so stripping fences after
+ * it never puts a secret back together.
  */
 import type { Store } from '../store/db.js';
+import { CLOSE_BRACKETS, INVISIBLE_CLASS, INVISIBLE_TAG, OPEN_BRACKETS } from '../store/fenceChars.js';
 import { REDACTED, redactSecrets, type IdentitySource } from '../store/redact.js';
 import { descendants, rootOf } from '../workspace/tree.js';
 
@@ -21,10 +24,10 @@ export const FENCE_CLOSE = '>>>';
  * Invisible format characters (zero-width, bidi controls, soft hyphen, BOM, Unicode tags) — removed
  * so they cannot hide a fence sequence (`>​>>`) or smuggle hidden text.
  */
-const INVISIBLE = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]|\uDB40[\uDC00-\uDC7F]/g;
+const INVISIBLE = new RegExp(`[${INVISIBLE_CLASS}]|${INVISIBLE_TAG}`, 'g');
 
 /** Runs of three or more angle brackets, including fullwidth and small-form lookalikes. */
-const FENCE_RUN = /[<＜﹤]{3,}|[>＞﹥]{3,}/g;
+const FENCE_RUN = new RegExp(`[${OPEN_BRACKETS}]{3,}|[${CLOSE_BRACKETS}]{3,}`, 'g');
 
 /** `text` without invisible characters and without any run of ≥ 3 angle brackets (repeated until none remains). */
 export function stripFences(text: string): string {

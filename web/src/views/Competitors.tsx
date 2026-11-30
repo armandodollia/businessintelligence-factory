@@ -1,6 +1,8 @@
+import { useEvidenceFlags } from '../logic/evidenceFlags.js';
 import { useCompetitors } from '../logic/hooks.js';
 import type { CompetitorView } from '../logic/types.js';
 import { CriterionRating } from './CriterionRating.js';
+import { EvidenceBadge } from './EvidenceChanged.js';
 import { EvidenceList } from './EvidenceList.js';
 import { LastReviewNote } from './LastReviewNote.js';
 
@@ -12,6 +14,7 @@ import { LastReviewNote } from './LastReviewNote.js';
 export function Competitors({ wsId }: { wsId: string }) {
   const cs = useCompetitors(wsId);
   const { competitors, notUsed, criteriaKeys, loading, error } = cs;
+  const ef = useEvidenceFlags(wsId);
   const toggle = (c: CompetitorView, used: boolean) => (
     <div className="small">
       <label className="muted">
@@ -43,7 +46,8 @@ export function Competitors({ wsId }: { wsId: string }) {
         <div key={c.id} className="card">
           <div>
             <b>{c.name}</b> {c.site && <span className="muted">{c.site}</span>}{' '}
-            {c.status && c.status !== 'verified' && <span className={`status ${c.status}`}>{c.status}</span>}
+            {c.status && c.status !== 'verified' && <span className={`status ${c.status}`}>{c.status}</span>}{' '}
+            <EvidenceBadge ef={ef} wsId={wsId} itemType="competitor" itemId={c.id} />
           </div>
           <div className="crits">
             {criteriaKeys.map((k) => (

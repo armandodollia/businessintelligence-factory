@@ -68,6 +68,13 @@ describe('flow records', () => {
   const end = (t: Task, status: 'verified' | 'unverified' | 'failed') =>
     store.transaction(() => applyTaskStatus(store, store.tasks.update(t.id, { status }), status));
   const flowOf = (id: string) => flowRepos(store).flows.get(id)!;
+  /** A confirming walk by a new task that then verifies (another task's verified version is confirmed only then; council round 10). */
+  const walkVerified = (i: SaveFlowInput): Flow => {
+    const t = task();
+    const f = saved(saveFlow(store, ctxOf(t), i));
+    end(t, 'verified');
+    return flowOf(f.id);
+  };
   const saved = (r: ReturnType<typeof saveFlow>): Flow => {
     if (!r.saved) throw new Error(`not saved: ${JSON.stringify(r)}`);
     return r.flow;
@@ -133,17 +140,19 @@ describe('flow records', () => {
     expect(flowRepos(store).flows.list({ rootWorkspaceId: 'R' })).toHaveLength(1);
     expect(flowSteps(store, f.id).map((s) => s.observation)).toEqual(STEPS.map((s) => s.observation));
 
-    // A verified flow confirmed by a later task keeps its owner and status.
+    // A verified flow confirmed by a later task keeps its owner and status; the confirmation counts once that task
+    // verifies (council round 10, correctness/F24).
     end(t, 'verified');
     const t2 = task();
     const c = saved(saveFlow(store, ctxOf(t2), input()));
-    expect(c).toMatchObject({ id: first.id, confirmCount: 2, status: 'verified', taskId: t.id });
+    expect(c).toMatchObject({ id: first.id, confirmCount: 1, status: 'verified', taskId: t.id });
 
     // `confirms` confirms even when the steps differ (the worker says nothing changed).
     const other = input({ steps: [{ action: 'Something else', observation: 'x' }], relation: { confirms: first.id } });
     const c2 = saveFlow(store, ctxOf(t2), other);
     expect(c2.saved && c2.relation).toBe('confirmed');
-    expect(flowOf(first.id).confirmCount).toBe(3);
+    end(t2, 'verified');
+    expect(flowOf(first.id)).toMatchObject({ confirmCount: 3, status: 'verified', taskId: t.id });
     expect(flowRepos(store).flows.list({ rootWorkspaceId: 'R' })).toHaveLength(1);
   });
 
@@ -239,7 +248,7 @@ describe('flow records', () => {
     expect(flowOf(n.id)).toMatchObject({ isPrimary: true, lifecycle: 'current' });
     expect(flowOf(sso.id).isPrimary).toBe(false);
     // A confirmation that names the variant primary moves the flag back.
-    saved(saveFlow(store, ctxOf(task()), input({ variant: 'SSO', primary: true, steps: [{ action: 'Click Google', observation: 'Consent' }] })));
+    walkVerified(input({ variant: 'SSO', primary: true, steps: [{ action: 'Click Google', observation: 'Consent' }] }));
     expect(flowOf(sso.id).isPrimary).toBe(true);
     expect(flowOf(n.id).isPrimary).toBe(false);
     const current = flowRepos(store).flows.list({ rootWorkspaceId: 'R', flowTypeId: email.flowTypeId, subjectEntityId: email.subjectEntityId, lifecycle: 'current' });
@@ -285,7 +294,7 @@ describe('flow records', () => {
     const email = verifiedFlow();
     const sso = flowRepos(store).flows.update(verifiedFlow({ variant: 'SSO', primary: false, steps: SSO }).id, { firstSeenAt: '2000-01-01T00:00:00.000Z' });
     expect(rankableFlows(store, 'R', typeId).map((f) => f.id)).toEqual([only.id, email.id]);
-    saved(saveFlow(store, ctxOf(task()), input({ primary: false })));
+    walkVerified(input({ primary: false }));
     expect(flowOf(email.id).isPrimary).toBe(false);
     // The most recently seen variant (the confirmed one) stands in; the other stays out of the default ranking.
     expect(rankableFlows(store, 'R', typeId).map((f) => f.id)).toEqual([only.id, email.id]);
@@ -293,8 +302,8 @@ describe('flow records', () => {
     expect(isPrimaryVariant(store, flowOf(sso.id))).toBe(false);
     expect(rankableFlows(store, 'R', typeId, { allVariants: true })).toHaveLength(3);
     // A flagged primary always wins over a more recently seen variant.
-    saved(saveFlow(store, ctxOf(task()), input({ variant: 'SSO', primary: true, steps: SSO })));
-    saved(saveFlow(store, ctxOf(task()), input({ primary: false })));
+    walkVerified(input({ variant: 'SSO', primary: true, steps: SSO }));
+    walkVerified(input({ primary: false }));
     expect(rankableFlows(store, 'R', typeId).map((f) => f.id)).toEqual([only.id, sso.id]);
     expect(isPrimaryVariant(store, flowOf(email.id))).toBe(false);
   });

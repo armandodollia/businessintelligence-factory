@@ -14,7 +14,7 @@
 import type { BifConfig, KnowledgeBudgetKind, ProviderId } from '../config/schema.js';
 import type { Store } from '../store/db.js';
 import type { RetrievalResultRef, RetrievalRole } from '../types.js';
-import { itemIsUploadDerived } from './provenance.js';
+import { itemIsUploadDerived, type ServedPiece } from './provenance.js';
 import { activeIds, type KnowledgeScope, type ScopeMode } from './scope.js';
 import { artifactVisible, canonicalArtifactId, capText } from './texts.js';
 import { FENCE_CLOSE, FENCE_OPEN } from './trust.js';
@@ -23,6 +23,7 @@ import { artifactWithheldSql } from '../stakeholders/withheld.js'; // stakeholde
 import type { Entity, EntityKind, Persona, Relation, RelationSourceKind, RelationType } from '../types.js';
 import { getEntity } from './entities.js';
 import { SOURCE_TABLES, sourceUsableSql, sourceVisibleSql } from './usable.js';
+import type { OutputOverlay } from '../learning/plants/types.js'; // planted-defect audits
 
 /** Who reads and with what limits. */
 export type ReadEnv = {
@@ -62,6 +63,12 @@ export type ReadEnv = {
    * served to it as a hidden stakeholder is: label and type, no profile field (`internalWithheld`).
    */
   withholdInternal?: boolean;
+  /**
+   * Planted-defect audits (design 2026-11-26-review-signals-design.md §3.3): a plant run's overlay. `expand`
+   * serves the planted item's own field as planted (a fact's claim and subject, a record's field, a flow
+   * step's observation); never artifact text, chunks, quotes or another item.
+   */
+  overlay?: OutputOverlay;
 };
 
 /** Whether `persona`'s text is withheld from this reader: internal knowledge, and a reader that works on the web with the persona's id in hand. */
@@ -132,6 +139,8 @@ export type ReadOutput = {
   data: Record<string, unknown>;
   /** Every item whose text the response carries, in response order (retrieval log, design §13). */
   results: RetrievalResultRef[];
+  /** The pieces of text the response rendered, as its renderers listed them (`RetrievalEntry.pieces`, council round 16). */
+  pieces: ServedPiece[];
   /** Known upload-derived text in the response (results are re-checked as well). */
   uploadDerived: boolean;
   /** The response left items out (budget); `cursor` continues. */

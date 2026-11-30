@@ -10,10 +10,10 @@ import { knowledgeMetrics, knowledgeSignals } from '../../../src/core/knowledge/
 import { knowledgeRead } from '../../../src/core/knowledge/tools.js';
 import { uploadInternal } from '../../../src/core/internal/uploads.js';
 import { ingestorFor } from '../../../src/core/knowledge/ingest.js';
-import { uploadExposure } from '../../../src/core/scoring/export.js';
+import { runIsUploadExposed } from '../../../src/core/knowledge/retrievalLog.js';
 import { recordUsage } from '../../../src/core/metrics/usage.js';
 import type { Store } from '../../../src/core/store/db.js';
-import { newId } from '../../../src/core/store/repos.js';
+import { knowledgeRepos, newId } from '../../../src/core/store/repos.js';
 import { attachEventRecorders, type EventRecorders } from '../../../src/core/telemetry/recorders.js';
 import type { Role } from '../../../src/core/types.js';
 import { ks4, T0 } from './ks4fixture.js';
@@ -146,7 +146,9 @@ describe('knowledgeMetrics (KS-6)', () => {
     const t = await seeded();
     const before = knowledgeMetrics(t.store, { workspaceId: 'ws_a', config: t.config });
     const signalsBefore = knowledgeSignals(t.store, { workspaceId: 'ws_a' });
-    const exposedBefore = uploadExposure(t.store).runs;
+    const exposedRuns = () =>
+      [...new Set(knowledgeRepos(t.store).retrievalEvents.list({ workspaceId: 'ws_a' }).flatMap((e) => (e.agentRunId ? [e.agentRunId] : [])))].filter((r) => runIsUploadExposed(t.store, r));
+    const exposedBefore = exposedRuns();
     uploadInternal('ws_a', { name: 'board.txt', bytes: new TextEncoder().encode('Confidential: churn rose to 14 percent.'), mime: 'text/plain' }, t);
     await ingestorFor(t).idle();
     const user = { workspaceId: 'ws_a', role: 'user' as const };
@@ -162,6 +164,6 @@ describe('knowledgeMetrics (KS-6)', () => {
     expect(after.usage).toEqual(before.usage);
     expect(knowledgeSignals(t.store, { workspaceId: 'ws_a' })).toEqual(signalsBefore);
     // No agent run: nothing becomes upload-exposed although the user read upload text.
-    expect([...uploadExposure(t.store).runs]).toEqual([...exposedBefore]);
+    expect(exposedRuns()).toEqual(exposedBefore);
   });
 });

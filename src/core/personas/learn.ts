@@ -411,7 +411,7 @@ export async function runPersonaLearning(deps: ResearchDeps, rootWorkspaceId: st
     });
     report.personaLearningRuns++;
     const read: PromptRead = {
-      query: `persona learning ${persona.id}`, scope: 'tree', results: textRefs.map((id) => ({ id, kind: 'persona_learning' })),
+      query: `persona learning ${persona.id}`, scope: 'tree', results: textRefs.map((id) => ({ id, kind: 'persona_learning' })), pieces: [],
       tokensReturned: estimateTokens(prompt), uploadDerived: false,
     };
     try {
@@ -419,6 +419,8 @@ export async function runPersonaLearning(deps: ResearchDeps, rootWorkspaceId: st
         kind: 'retro', role: 'retro', workspaceId: persona.workspaceId, round: 1, attempt: 1, prompt, systemPrompt: system,
         model: internal ? internalModel! : settings.model, needsBrowser: false, promptVersion: promptVersion(system), promptReads: [read],
         ...(internal ? { offline: true } : {}),
+        // A stakeholder's profile, reactions and statements are internal text: every Decision of the run is internal from its start.
+        promptSources: { personas: [persona], statements: shownStatements.length },
       });
       if (runs.get(run.id)!.status === 'running') {
         runs.update(run.id, {

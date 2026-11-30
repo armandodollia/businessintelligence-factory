@@ -320,7 +320,7 @@ describe('runPersonaLearning', () => {
     t.answer((req) => async (tc) => {
       const [run] = t.store.agentRuns.list({ role: 'retro', status: 'running' });
       recordRetrieval({ store: t.store }, { workspaceId: 'ws_a', agentRunId: run!.id, role: 'retro' }, {
-        tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_up', kind: 'artifact' }], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
+        tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_up', kind: 'artifact' }], pieces: [], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
       });
       try {
         await tc.call('submit_persona_learning', submit(smb.id, [add(shownIn(req.prompt).map((s) => s.id).slice(0, 3))]));

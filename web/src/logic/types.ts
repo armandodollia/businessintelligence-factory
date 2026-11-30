@@ -403,12 +403,14 @@ export type {
   CheckAnswer,
   Checklist,
   ChecklistItem,
+  Expectation,
   Flow,
   FlowCheck,
   FlowOverride,
   FlowStep,
   FlowType,
   FlowVerdict,
+  MismatchKind,
   ReviewMention,
   StopReason,
 } from '../../../src/core/flows/types.js';
@@ -463,6 +465,8 @@ export interface RankedFlowRow {
   reviews: { total: number; negative: number };
   wins: number;
   comparisons: number;
+  /** Steps with an expectation and how many were not as expected (review signals design §5.2). */
+  friction?: import('../../../src/core/flows/friction.js').FrictionCounts;
 }
 export interface FlowRankingView {
   flowType: CoreFlowType;

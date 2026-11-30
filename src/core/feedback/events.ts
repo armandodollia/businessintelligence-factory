@@ -123,6 +123,12 @@ export const FEEDBACK_KINDS = [
   /** The user recorded that a stakeholder left, moved, was promoted or demoted, or returned (target type `stakeholder`). */
   'stakeholder_position_change',
   // --- end stakeholder positions ---
+  // --- review signals WP-B: evidence-changed flags (design 2026-11-26-review-signals-design.md §4.4) ---
+  /** "Still holds": the user dismissed an evidence-changed flag (target: the flagged item; `beforeJson` the flag; `reason`). */
+  'evidence_flag_dismiss',
+  /** The user queued the action of an evidence-changed flag: re-synthesize, re-check the fact or walk again (target: the flagged item). */
+  'evidence_flag_resynthesize',
+  // --- end review signals WP-B ---
 ] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 

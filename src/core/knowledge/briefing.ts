@@ -15,9 +15,11 @@
  *   naming the left-out ids → footer with counts only → one line "(knowledge: N item(s) left out)" →
  *   '' only when not even that fits. It never implies that nothing exists;
  * - is a read (design §12, §13; KS-0 ruling 4): `read` is a `PromptRead` listing every item whose text
- *   the section carries. The caller passes it on the run request (`AgentRequest.promptReads`), so its
- *   `retrieval_events` row (`prompt_context`) is written before the run starts and carries the run's
- *   prompt hash (supervisor `beforeStart`);
+ *   the section carries and the pieces of text it rendered (an entity name's reference, a page address's label
+ *   records), resolved when the line is built (council round 16, privacy/F16: a rename while the run waits for its
+ *   slot does not change what it was shown). The caller passes it on the run request (`AgentRequest.promptReads`), so
+ *   its `retrieval_events` row (`prompt_context`) is written before the run starts and carries the run's prompt hash
+ *   (supervisor `beforeStart`);
  * - records KS-2's lazy `stale` outcome (`recordStaleOutcome`, keyed by `last_confirmed_at`) for every
  *   fact past its TTL that it shows.
  */
@@ -29,11 +31,11 @@ import type { Entity, Finding, Phase, RetrievalResultRef, Role, TaskType } from 
 import { scopeOf } from '../workspace/tree.js';
 import { budgetFor, estimateTokens, fitToBudget } from './budget.js';
 import { entityCard } from './cards.js';
-import { runListChanges } from './changes.js';
+import { listChanges } from './changes.js';
 import { getEntity, lookupSubjectEntity } from './entities.js';
 import { factFreshness, factScope, recordStaleOutcome, type Freshness } from './facts.js';
 import type { PromptRead } from './promptReads.js';
-import { entityIsUploadOnly, itemIsUploadDerived } from './provenance.js';
+import { entityIsUploadOnly, entityNamePiece, itemIsUploadDerived, uniquePieces, type ServedPiece } from './provenance.js';
 import {
   anyUploadDerived, artifactVisibleSql, crossNodeCausalEdges, day, factVisibleSql, recordVisibleSql, uniqueRefs, visParams, type ReadEnv,
 } from './readCommon.js';
@@ -51,6 +53,8 @@ export type BriefLine = {
   /** Items whose text the line carries (retrieval log). */
   refs: RetrievalResultRef[];
   upload: boolean;
+  /** The pieces of text the line renders (`RetrievalEntry.pieces`), listed where the line is built. */
+  pieces?: ServedPiece[] | undefined;
   /** A group heading: not counted as an item, and dropped when none of its lines is shown. */
   heading?: boolean;
   /** The fact the line shows (stale outcome when it is past its TTL). */
@@ -82,6 +86,8 @@ export type Briefing = {
   section: string;
   /** Items whose text the section carries. */
   results: RetrievalResultRef[];
+  /** The pieces of text the section's shown lines render. */
+  pieces: ServedPiece[];
   tokens: number;
   /** Lines were left out for length. */
   truncated: boolean;
@@ -158,13 +164,14 @@ export function fitBriefing(env: BriefingEnv, spec: BriefingSpec): Briefing {
   }
 
   const results = uniqueRefs(shown.flatMap((l) => l.refs));
+  const pieces = uniquePieces(shown.flatMap((l) => l.pieces ?? []));
   const truncated = shown.filter(isItem).length < items;
   const uploadDerived = shown.some((l) => l.upload) || anyUploadDerived(store, results);
   const now = env.now ?? new Date();
   for (const l of shown) if (l.fact) recordStaleOutcome(store, env.config, l.fact, now); // no-op unless past its TTL
   const tokens = estimateTokens(section);
-  const out: Briefing = { section, results, tokens, truncated, uploadDerived };
-  if (section) out.read = { query: spec.query, scope: spec.scope ?? 'node', results, tokensReturned: tokens, truncated, uploadDerived };
+  const out: Briefing = { section, results, pieces, tokens, truncated, uploadDerived };
+  if (section) out.read = { query: spec.query, scope: spec.scope ?? 'node', results, pieces, tokensReturned: tokens, truncated, uploadDerived };
   return out;
 }
 
@@ -278,7 +285,7 @@ export function factGroupLines(env: ReadEnv, facts: Finding[], opts: { perGroup:
       const upload = entityIsUploadOnly(env.store, g.entity.id);
       lines.push({
         text: `- ${servedLine(env.store, ws, g.entity.name, 120)} (${g.entity.kind}) [${g.entity.id}]: ${stats}${upload ? ' [upload]' : ''}`,
-        refs: [{ id: g.entity.id, kind: 'entity' }], upload, heading: true,
+        refs: [{ id: g.entity.id, kind: 'entity' }], upload, heading: true, pieces: [entityNamePiece(env.store, g.entity.id, g.entity.name)],
       });
     } else {
       // The subject text is the first fact's own field.
@@ -355,7 +362,11 @@ function recheckLines(env: ReadEnv, due: ReturnType<typeof dueForRecheck>, max: 
   const lines: BriefLine[] = [];
   for (const g of groupFacts(env, shown.map((d) => d.fact))) {
     const label = g.entity ? `${servedLine(env.store, env.scope.workspaceId, g.entity.name, 120)} [${g.entity.id}]` : servedLine(env.store, env.scope.workspaceId, g.subject, 120);
-    lines.push({ text: `- ${label}:`, refs: g.entity ? [{ id: g.entity.id, kind: 'entity' }] : [{ id: g.facts[0]!.id, kind: 'fact' }], upload: g.entity ? entityIsUploadOnly(env.store, g.entity.id) : g.facts[0]!.uploadDerived === true, heading: true });
+    lines.push({
+      text: `- ${label}:`, refs: g.entity ? [{ id: g.entity.id, kind: 'entity' }] : [{ id: g.facts[0]!.id, kind: 'fact' }],
+      upload: g.entity ? entityIsUploadOnly(env.store, g.entity.id) : g.facts[0]!.uploadDerived === true, heading: true,
+      ...(g.entity ? { pieces: [entityNamePiece(env.store, g.entity.id, g.entity.name)] } : {}),
+    });
     for (const f of g.facts) {
       const d = shown.find((x) => x.fact.id === f.id)!;
       const more = [`ttl ${d.fresh.ttlDays}d`, ...(d.fresh.stale ? [] : [`due ${day(new Date(d.dueAt).toISOString())}`])];
@@ -367,9 +378,8 @@ function recheckLines(env: ReadEnv, due: ReturnType<typeof dueForRecheck>, max: 
 
 /** Applied changes (new, replaced, retracted, changed pages) in node scope since `since`, from `list_changes`. */
 function changeLines(env: ReadEnv, since: string, max: number): BriefLine[] {
-  const out = runListChanges(env, env.scope, { since }, Number.MAX_SAFE_INTEGER, ['briefing_changes', env.scope.workspaceId, since]);
   const lines: BriefLine[] = [];
-  for (const raw of (out.data.changes as Array<Record<string, unknown>>) ?? []) {
+  for (const { item: raw, pieces } of listChanges(env, env.scope, { since }).changes) {
     if (lines.length >= max) break;
     const upload = raw.upload === true;
     const tail = upload ? ' [upload]' : '';
@@ -395,7 +405,7 @@ function changeLines(env: ReadEnv, since: string, max: number): BriefLine[] {
       case 'page_changed':
         lines.push({
           text: `- page changed [${String(raw.artifact_id)}] → [${String(raw.newer_artifact_id)}] ${String(raw.url ?? '')} (cited by ${(raw.cited_by as string[]).join(', ') || 'none'})${tail}`,
-          refs: [{ id: String(raw.artifact_id), kind: 'artifact' }, { id: String(raw.newer_artifact_id), kind: 'artifact' }], upload,
+          refs: [{ id: String(raw.artifact_id), kind: 'artifact' }, { id: String(raw.newer_artifact_id), kind: 'artifact' }], upload, pieces,
         });
         break;
       default:
@@ -422,6 +432,7 @@ function causalLines(env: ReadEnv, max: number): BriefLine[] {
         { id: e.sourceId, kind: REF_KIND[e.sourceKind] ?? 'record' },
       ],
       upload,
+      pieces: [entityNamePiece(env.store, e.from.id, e.from.name), entityNamePiece(env.store, e.to.id, e.to.name)],
     };
   });
 }
@@ -576,9 +587,12 @@ export function workerBriefing(
     const e = lookupSubjectEntity(env.store, r.scope, opts.subject);
     if (e) {
       const c = entityCard(r, r.scope, 'node', e.id, 8);
-      card.push({ text: `- ${servedLine(env.store, r.scope.workspaceId, e.name, 120)} (${e.kind}) [${e.id}]`, refs: c.headerRefs, upload: c.headerUpload, heading: true });
+      card.push({
+        text: `- ${servedLine(env.store, r.scope.workspaceId, e.name, 120)} (${e.kind}) [${e.id}]`, refs: c.headerRefs, upload: c.headerUpload, heading: true,
+        pieces: [entityNamePiece(env.store, e.id, e.name)],
+      });
       // The final "left out" line of a card is guidance, not store text: keep it, it costs little.
-      for (const l of c.lines) card.push({ text: `  ${l.text}`, refs: l.refs, upload: l.upload });
+      for (const l of c.lines) card.push({ text: `  ${l.text}`, refs: l.refs, upload: l.upload, pieces: l.pieces });
     }
   }
   if (!recheck.length && !card.length) return undefined;

@@ -5,6 +5,8 @@ import { recordSystemDecision } from '../systemDecision.js';
 import type { Decision, ResearchRun } from '../types.js';
 import { diffRuns } from './diff.js';
 import { recordWhatChangedOutcomes } from '../learning/whatChangedOutcomes.js';
+import { sweepEvidenceFlags } from '../evidenceFlags/sweep.js'; // review signals WP-B
+import { rootOf } from '../workspace/tree.js';
 
 /**
  * The latest finished (`done`) run of the same schedule + phase that started before `rr`. Manual
@@ -26,6 +28,8 @@ export function previousRun(deps: { store: Store }, rr: ResearchRun): ResearchRu
  * second one; their outcomes are recorded again, which writes only what is missing (each outcome is
  * keyed, so a stop between the Decision and its outcomes is repaired and a replay adds nothing).
  * `config` (the scheduled run's) lets the outcomes record the lazy `stale` lineage outcome.
+ * Review signals WP-B: at the end, the evidence-flag sweep of the schedule's business tree flags the
+ * items that cite what changed (`sweepEvidenceFlags`; a failure is logged and never fails the step).
  */
 export function recordWhatChanged(
   deps: { store: Store; events?: EventBus; config?: Pick<BifConfig, 'knowledge'>; now?: Date },
@@ -76,6 +80,14 @@ export function recordWhatChanged(
       ...(deps.config ? { config: deps.config } : {}),
       ...(deps.now ? { now: deps.now } : {}),
     });
+  }
+  // Review signals WP-B: one sweep per business tree of the diffed runs.
+  for (const root of new Set(runs.map((rr) => rootOf(store, rr.workspaceId)))) {
+    try {
+      sweepEvidenceFlags(store, deps.config ?? {}, root, deps.now);
+    } catch (e) {
+      console.error(`[bif] evidence flags: sweep after "what changed" failed: ${(e as Error).message}`);
+    }
   }
   return out;
 }

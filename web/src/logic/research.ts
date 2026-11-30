@@ -18,3 +18,6 @@ export type StopResearchReport = {
 export function researchRunning(runs: Pick<ResearchRun, 'status'>[]): boolean {
   return runs.some((r) => r.status === 'running');
 }
+
+/** The element id of a task's row on the Research page (a link to one task scrolls to it). */
+export const taskRowId = (taskId: string): string => `task-${taskId}`;

@@ -62,12 +62,15 @@ import { mountUserPersonaRoutes } from './userPersonaRoutes.js'; // user persona
 import { mountCouncilRoutes } from './councilRoutes.js'; // review council
 import { mountFeedbackBundleRoutes } from './feedbackBundleRoutes.js'; // feedback bundle
 import { mountSetupRoutes } from './setupRoutes.js'; // setup check (desktop app)
+import { mountEvidenceFlagRoutes } from './evidenceFlagRoutes.js'; // review signals WP-B
 import { defaultPricing } from '../core/harness/pricing.js'; // health route
 import { loadPrompt } from '../core/prompts/index.js'; // health route
 import { appVersion, runtimePaths, type RuntimePaths } from '../core/runtime/paths.js'; // desktop app
 import type { SetupCheck } from '../core/setup/doctor.js'; // setup check (desktop app)
 import { councilReviewedTaskIds, withCouncilMember } from '../core/council/store.js'; // review council
 import { panelViews } from '../core/market/panelView.js'; // persona panel
+import { namesPlantRun, plantRunIds } from '../core/learning/plants/store.js'; // planted-defect audits
+import { mountPlantRoutes } from './plantRoutes.js'; // planted-defect audits
 
 export type AppDeps = {
   store: Store;
@@ -540,10 +543,13 @@ export function createApp(deps: AppDeps): Hono {
     const kind = c.req.query('kind');
     if (kind && !(DECISION_KINDS as readonly string[]).includes(kind)) throw new HttpError(400, `unknown decision kind '${kind}'`);
     const w = withholding(store);
+    // Planted-defect audits (design 2026-11-26 §3.8 rule 4): a plant run's Decisions are never listed.
+    const plantRuns = plantRunIds(store, [id]);
     // Review council (design §9): a member's own review is marked as one member's (name and lens).
     return c.json(
       store.decisions
         .list(kind ? { workspaceId: id, kind: kind as Decision['kind'] } : { workspaceId: id })
+        .filter((d) => !plantRuns.has(d.agentRunId))
         .map((d) => withCouncilMember(store, config, w.servedDecision(d))),
     );
   });
@@ -631,7 +637,10 @@ export function createApp(deps: AppDeps): Hono {
   });
   app.get('/api/workspaces/:id/review-queue', (c) => {
     const id = workspace(c.req.param('id')).id;
-    return c.json([...reviewQueue(id, { store }), ...decisionReviewQueue(id, { store })]);
+    // Planted-defect audits (design 2026-11-26 §3.8 rule 6): a plant run's Decisions are never put to the user.
+    const plantRuns = plantRunIds(store, [id]);
+    const decisions = decisionReviewQueue(id, { store }).filter((q) => !plantRuns.has(store.decisions.get(q.targetId)?.agentRunId ?? ''));
+    return c.json([...reviewQueue(id, { store }), ...decisions]);
   });
   app.get('/api/workspaces/:id/calibration', (c) => {
     const id = workspace(c.req.param('id')).id;
@@ -789,6 +798,7 @@ export function createApp(deps: AppDeps): Hono {
       ...(workspaceId ? { workspaceId } : {}),
       ...(deps.sseHeartbeatMs ? { heartbeatMs: deps.sseHeartbeatMs } : {}),
       signal: c.req.raw.signal,
+      hide: namesPlantRun(store), // planted-defect audits: events naming a plant run are never sent
       serve: (e) => {
         const served = withholding(store).servedBusEvent(e); // stakeholder design §7
         // Review council: a member's review arrives marked as it is in the Decision list.
@@ -822,6 +832,7 @@ export function createApp(deps: AppDeps): Hono {
   // --- learning loop WP-F: reviewer audits and experiments ---------------------------------------
   mountWpfRoutes(app, { store, config, research }, workspace);
   // --- end WP-F --------------------------------------------------------------------------------
+  mountPlantRoutes(app, { store, config, research }, workspace); // planted-defect audits
   // --- learning loop WP-G: metrics view --------------------------------------------------------
   mountMetricsRoutes(app, { store, config, artifacts }, workspace);
   // --- end WP-G --------------------------------------------------------------------------------
@@ -840,6 +851,7 @@ export function createApp(deps: AppDeps): Hono {
   // --- review council: the council table of a task, the configured council ------------------------
   mountCouncilRoutes(app, { store, config }, workspace);
   // --- end review council ----------------------------------------------------------------------
+  mountEvidenceFlagRoutes(app, { store, config, research }, workspace); // review signals WP-B: evidence-changed flags
   // --- feedback bundle: the preview and the file a tester saves (nothing is written or sent here) --
   mountFeedbackBundleRoutes(app, { store, config, appVersion: version, ...(deps.setup ? { setup: deps.setup } : {}) });
   // --- end feedback bundle ---------------------------------------------------------------------

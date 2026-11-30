@@ -14,6 +14,7 @@ import {
   usePromptVersionMetrics,
   useRunEvents,
 } from '../logic/usage.js';
+import { PLANT_RUN_LABEL, PLANT_RUN_NOTE, plantUsageLine, usePlantRunIds } from '../logic/plants.js'; // planted-defect audits
 
 /** Usage & prompts: costs and budgets, per-prompt-version trend, calibration history, run events. */
 export function Usage({ wsId }: { wsId: string }) {
@@ -27,7 +28,7 @@ export function Usage({ wsId }: { wsId: string }) {
       {promptHash && <PromptText hash={promptHash} onClose={() => setPromptHash(null)} />}
       <CalibrationHistory wsId={wsId} />
       <Runs wsId={wsId} selected={runId} onSelect={setRunId} onPrompt={setPromptHash} />
-      {runId && <RunEvents runId={runId} onClose={() => setRunId(null)} />}
+      {runId && <RunEvents wsId={wsId} runId={runId} onClose={() => setRunId(null)} />}
     </div>
   );
 }
@@ -224,10 +225,13 @@ function Runs({
   onPrompt: (hash: string) => void;
 }) {
   const { runs, error } = useAgentRuns(wsId);
+  const plantRuns = usePlantRunIds(wsId);
+  const plantLine = plantUsageLine(runs, plantRuns);
   return (
     <section>
       <h3>Agent runs</h3>
       {error && <div className="error">{error}</div>}
+      {plantLine && <p className="muted">{plantLine}</p>}
       <table>
         <thead>
           <tr>
@@ -251,6 +255,7 @@ function Runs({
                 {r.role}
                 {r.taskType && <span className="muted small"> {r.taskType}</span>}
                 {r.round !== undefined && <span className="muted small"> r{r.round}</span>}
+                {plantRuns.has(r.id) && <span className="tag small">{PLANT_RUN_LABEL}</span>}
               </td>
               <td>
                 {r.model.provider}/{r.model.model}
@@ -278,8 +283,9 @@ function Runs({
   );
 }
 
-function RunEvents({ runId, onClose }: { runId: string; onClose: () => void }) {
+function RunEvents({ wsId, runId, onClose }: { wsId: string; runId: string; onClose: () => void }) {
   const v = useRunEvents(runId);
+  const plant = usePlantRunIds(wsId).has(runId);
   return (
     <div className="card">
       <div className="row">
@@ -296,6 +302,7 @@ function RunEvents({ runId, onClose }: { runId: string; onClose: () => void }) {
         <button onClick={onClose}>Close</button>
       </div>
       {v.error && <div className="error">{v.error}</div>}
+      {plant && <p className="flag small">{PLANT_RUN_NOTE}</p>}
       {v.detail && v.detail.attempts.length > 0 && (
         <ul className="small">
           {v.detail.attempts.map((a) => (

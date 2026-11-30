@@ -12,10 +12,13 @@
  */
 import { knowledgeRepos } from '../store/repos.js';
 import type { Finding, RetrievalResultRef } from '../types.js';
+// Planted-defect audits: a plant run reads the planted item's own text as planted (`env.overlay`), here too.
+import { overlayText } from '../learning/plants/overlay.js';
 import { cursorKey } from './budget.js';
 import { getEntity } from './entities.js';
 import { factFreshness, recordStaleOutcome } from './facts.js';
 import { assemblePage } from './paging.js';
+import { artifactLabelPieces, servedIsUploadDerived, type ServedPiece } from './provenance.js';
 import { artifactVisibleSql, day, factVisibleSql, isoDateInput, usableOnly, visParams, type ReadEnv, type ReadOutput } from './readCommon.js';
 import { notFound, type KnowledgeScope, type ScopeMode } from './scope.js';
 import { servedLine } from './texts.js';
@@ -27,9 +30,28 @@ export type ChangesInput = { since?: string; runId?: string; entityId?: string; 
 export const DEFAULT_CHANGES_DAYS = 30;
 const CLAIM = 240;
 
-type Change = { item: Record<string, unknown>; refs: RetrievalResultRef[]; upload: boolean };
+/** One change as served: the item, the ids whose text it carries, its upload flag and the pieces it renders (a page's address). */
+export type Change = { item: Record<string, unknown>; refs: RetrievalResultRef[]; upload: boolean; pieces?: ServedPiece[] };
 
 export function runListChanges(env: ReadEnv, view: KnowledgeScope, input: ChangesInput, budget: number, cursorParts: unknown): ReadOutput {
+  const { changes, since, mode } = listChanges(env, view, input);
+  const header = { since, scope: mode, ...(input.runId ? { run_id: input.runId } : {}) };
+  const notes = usableOnly(env.role) ? ['usable facts only: old and retracted claims are shown as ids'] : [];
+  // A change carries more than any one item's `expand` returns (dates, both claims, a reason), so a cut
+  // change points at this same request, at it, with the measured budget that holds it (`same_call`).
+  const page = assemblePage({
+    key: cursorKey(cursorParts), cursor: input.cursor, budget, itemsKey: 'changes', header, headerRefs: [], headerUpload: false,
+    notes: env.pageNotes, firstNotes: notes, items: changes.map((c) => ({ value: c.item, refs: c.refs, upload: c.upload, pieces: c.pieces })), again: env.again,
+  });
+  return {
+    data: page.data, results: page.results, pieces: page.pieces, uploadDerived: page.uploadDerived, truncated: page.truncated,
+    query: input.runId ? `run ${input.runId}` : `since ${since}`,
+    scopeLabel: view.workspaceId !== env.scope.workspaceId ? `node:${view.workspaceId}` : mode,
+  };
+}
+
+/** Every change of `list_changes` in order, before paging (the briefing's "changes since" lists them too). */
+export function listChanges(env: ReadEnv, view: KnowledgeScope, input: Omit<ChangesInput, 'cursor'>): { changes: Change[]; since: string; mode: ScopeMode } {
   const { store } = env;
   const ws = env.scope.workspaceId;
   const mode = input.scope ?? 'node';
@@ -53,7 +75,7 @@ export function runListChanges(env: ReadEnv, view: KnowledgeScope, input: Change
   const vis = visParams(view, mode);
   const entityWhere = group ? 'AND f.entity_id IN (SELECT value FROM json_each(:grp))' : '';
   const base: Record<string, string> = { ...vis, ...(group ? { grp: JSON.stringify(group) } : {}) };
-  const claim = (f: Finding | undefined) => (f ? servedLine(store, ws, f.claim, CLAIM) : undefined);
+  const claim = (f: Finding | undefined) => (f ? servedLine(store, ws, overlayText(env.overlay, f.id, 'claim', f.claim), CLAIM) : undefined);
   const changes: Change[] = [];
 
   // Applied observations (reviewed changes) in the window.
@@ -147,24 +169,12 @@ export function runListChanges(env: ReadEnv, view: KnowledgeScope, input: Change
     const citedBy = (store.db
       .prepare(`SELECT f.id AS id FROM findings f, json_each(f.evidence) ev WHERE ev.value = :a AND ${factUsableSql('f')} AND ${factVisibleSql('f')} ORDER BY f.rowid`)
       .all({ ...vis, a: a.id }) as Array<{ id: string }>).map((r) => r.id);
-    const upload = a.uploadDerived === true || n.uploadDerived === true;
+    const upload = servedIsUploadDerived(store, a.id) || servedIsUploadDerived(store, n.id);
     changes.push({
       item: { change: 'page_changed', artifact_id: a.id, newer_artifact_id: n.id, url: servedLine(store, ws, a.sourceUrl ?? a.urlKey ?? '', 300), captured: day(p.at), cited_by: citedBy, ...(upload ? { upload: true } : {}) },
       refs: [{ id: a.id, kind: 'artifact' }, { id: n.id, kind: 'artifact' }], upload,
+      pieces: artifactLabelPieces(store, a.id), // the address is the cited row's label
     });
   }
-
-  const header = { since, scope: mode, ...(input.runId ? { run_id: input.runId } : {}) };
-  const notes = hide ? ['usable facts only: old and retracted claims are shown as ids'] : [];
-  // A change carries more than any one item's `expand` returns (dates, both claims, a reason), so a cut
-  // change points at this same request, at it, with the measured budget that holds it (`same_call`).
-  const page = assemblePage({
-    key: cursorKey(cursorParts), cursor: input.cursor, budget, itemsKey: 'changes', header, headerRefs: [], headerUpload: false,
-    notes: env.pageNotes, firstNotes: notes, items: changes.map((c) => ({ value: c.item, refs: c.refs, upload: c.upload })), again: env.again,
-  });
-  return {
-    data: page.data, results: page.results, uploadDerived: page.uploadDerived, truncated: page.truncated,
-    query: input.runId ? `run ${input.runId}` : `since ${since}`,
-    scopeLabel: view.workspaceId !== env.scope.workspaceId ? `node:${view.workspaceId}` : mode,
-  };
+  return { changes, since, mode };
 }

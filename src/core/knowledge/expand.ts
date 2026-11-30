@@ -41,7 +41,7 @@ import { getEntity } from './entities.js';
 import { normalizeText } from './extract/index.js';
 import { factFreshness, isFactUsable, lineageVersions } from './facts.js';
 import { assemblePage, boundedText, laterPageNeed, type PageItem } from './paging.js';
-import { itemIsUploadDerived } from './provenance.js';
+import { artifactLabelPieces, capturePiece, entityNamePiece, expectedPiece, itemIsUploadDerived, piecesUploadDerived, servedIsUploadDerived, type ServedPiece } from './provenance.js';
 import {
   aroundVisible, artifactInNodeScope, entityVisibleIn, factInNodeScope, inSlice, internalWithheld, outsideScopeNote, readableById,
   sourceLabel, usableOnly, type ReadEnv, type ReadOutput, type Recover,
@@ -49,6 +49,8 @@ import {
 import { narrowTo, notFound, type ScopeMode } from './scope.js';
 import { artifactChunks, canonicalArtifactId, servedChunkText, servedLine, servedTextState, type ServedTextState } from './texts.js';
 import { fenceEvidence, redactServed, stripFences, stripSecretTail, treeSecrets } from './trust.js';
+// Planted-defect audits: a plant run reads the planted item's own field as planted (`env.overlay`).
+import { overlayIds, overlayText, profileField, stepObservationField } from '../learning/plants/overlay.js';
 
 const CLAIM_MAX = 4000;
 const LINE = 400;
@@ -65,24 +67,30 @@ type Item = Record<string, unknown> & { type: string };
 /** A response before paging: its header (identity), items, and the notes of its first page. */
 type Built = {
   header: Record<string, unknown>; headerRefs: RetrievalResultRef[]; upload: boolean;
+  /** The pieces the header renders (labels, names; council round 16): pushed by the code that puts them in the header. */
+  headerPieces: ServedPiece[];
   items: PageItem[]; notes: string[]; outside: number;
 };
 
-function built(header: Record<string, unknown>, headerRefs: RetrievalResultRef[], upload: boolean): Built {
-  return { header, headerRefs, upload, items: [], notes: [], outside: 0 };
+function built(header: Record<string, unknown>, headerRefs: RetrievalResultRef[], upload: boolean, headerPieces: ServedPiece[] = []): Built {
+  return { header, headerRefs, upload, headerPieces: [...headerPieces], items: [], notes: [], outside: 0 };
 }
 
+/** One item, with the pieces of text it renders (`pieces`: labels, captions, names, expected text; council round 16). */
 function push(b: Built, item: Item, refs: RetrievalResultRef[] = [], upload = false, extra: Partial<PageItem> = {}): void {
   b.items.push({ value: item, refs, upload, ...extra });
 }
 
 /**
- * A name for the header, bounded (`boundedText`); when the bound cuts it, the whole value is served as a
- * `field` item too (paging rework: the header never needs cutting, and nothing is lost).
+ * A name for the header, bounded (`boundedText`), with the pieces it renders; when the bound cuts it, the whole value
+ * is served as a `field` item too (paging rework: the header never needs cutting, and nothing is lost).
  */
-function named(b: Built, field: string, full: string, refs: RetrievalResultRef[] = [], upload = false, maxJson = HEADER_NAME_JSON): string {
+function named(
+  b: Built, field: string, full: string, refs: RetrievalResultRef[] = [], upload = false, maxJson = HEADER_NAME_JSON, pieces: readonly ServedPiece[] = [],
+): string {
   const shown = boundedText(full, maxJson);
-  if (shown !== full) push(b, { type: 'field', field, value: full }, refs, upload);
+  b.headerPieces.push(...pieces);
+  if (shown !== full) push(b, { type: 'field', field, value: full }, refs, upload, { pieces });
   return shown;
 }
 
@@ -101,10 +109,10 @@ function inTree(env: ReadEnv, ws: string | undefined): boolean {
 function finish(env: ReadEnv, b: Built, budget: number, key: string, cursor: string | undefined, query: string): ReadOutput {
   if (b.outside) b.notes.push(outsideScopeNote(b.outside));
   const page = assemblePage({
-    key, cursor, budget, itemsKey: 'items', header: b.header, headerRefs: b.headerRefs, headerUpload: b.upload,
+    key, cursor, budget, itemsKey: 'items', header: b.header, headerRefs: b.headerRefs, headerUpload: b.upload, headerPieces: b.headerPieces,
     notes: env.pageNotes, firstNotes: b.notes, items: b.items, again: env.again,
   });
-  return { data: page.data, results: page.results, uploadDerived: page.uploadDerived, truncated: page.truncated, query, scopeLabel: 'tree' };
+  return { data: page.data, results: page.results, pieces: page.pieces, uploadDerived: page.uploadDerived, truncated: page.truncated, query, scopeLabel: 'tree' };
 }
 
 /** A passage of a text read: position-paged (`paging.ts`); its text redacted across chunk boundaries, fence sequences removed. */
@@ -157,7 +165,7 @@ function evidenceItems(env: ReadEnv, b: Built, f: Finding): void {
   const { store } = env;
   const ws = env.scope.workspaceId;
   const refsRows = knowledgeRepos(store).findingEvidence.list({ findingId: f.id });
-  const ids = [...new Set([...f.evidence, ...refsRows.map((r) => r.artifactId)])];
+  const ids = overlayIds(env.overlay, f.id, 'evidence', [...new Set([...f.evidence, ...refsRows.map((r) => r.artifactId)])]);
   for (const aid of ids) {
     const a = store.artifacts.get(aid);
     if (!a || !inTree(env, a.workspaceId) || !inSlice(env, aid)) continue;
@@ -169,7 +177,8 @@ function evidenceItems(env: ReadEnv, b: Built, f: Finding): void {
     const item: Item = { type: 'evidence', artifact_id: aid, artifact_kind: a.kind, ...sourceLabel(env, a.workspaceId) };
     if (a.title || a.sourceUrl) item.title = servedLine(store, ws, stripFences(a.title ?? a.sourceUrl ?? ''), 160);
     if (a.description) item.description = fenceEvidence(aid, servedLine(store, ws, a.description, 300));
-    push(b, item, [{ id: aid, kind: 'artifact' }], a.uploadDerived === true);
+    const artUpload = servedIsUploadDerived(store, aid); // its labels judged by who wrote them (council round 14, direction A)
+    push(b, item, [{ id: aid, kind: 'artifact' }], artUpload, item.title !== undefined || item.description !== undefined ? { pieces: artifactLabelPieces(store, aid) } : {});
     // Each verified quote is its own item, so the fact's cursor pages through all of them. A quote cut
     // because it is larger than a page is recovered by this request at it (`same_call`); `passage` is the
     // passage around it, given only when that call holds the whole quote.
@@ -179,7 +188,7 @@ function evidenceItems(env: ReadEnv, b: Built, f: Finding): void {
         type: 'quote', artifact_id: aid, ...(r.chunkId ? { chunk_id: r.chunkId } : {}),
         quote: fenceEvidence(aid, servedLine(store, ws, r.quote!, CLAIM_MAX)), ...(passage ? { passage } : {}),
       };
-      push(b, q, [{ id: aid, kind: 'artifact' }, ...(r.chunkId ? [{ id: r.chunkId, kind: 'chunk' as const }] : [])], a.uploadDerived === true);
+      push(b, q, [{ id: aid, kind: 'artifact' }, ...(r.chunkId ? [{ id: r.chunkId, kind: 'chunk' as const }] : [])], artUpload);
     }
   }
 }
@@ -191,11 +200,11 @@ function expandFact(env: ReadEnv, id: string): Built {
   const fresh = factFreshness(store, f, env.config, env.now);
   const headerRefs: RetrievalResultRef[] = [{ id: f.id, kind: 'fact' }];
   let upload = f.uploadDerived === true;
-  let entity: { id: string; name: string } | undefined;
+  let entity: { id: string; name: string; piece: ServedPiece } | undefined;
   if (f.entityId && !env.slice) {
     try {
       const e = getEntity(store, env.scope, f.entityId);
-      entity = { id: e.id, name: servedLine(store, ws, e.name, 160) };
+      entity = { id: e.id, name: servedLine(store, ws, e.name, 160), piece: entityNamePiece(store, e.id, e.name) };
       headerRefs.push({ id: e.id, kind: 'entity' });
       upload ||= itemIsUploadDerived(store, e.id);
     } catch {
@@ -205,16 +214,16 @@ function expandFact(env: ReadEnv, id: string): Built {
   const b = built({}, headerRefs, upload);
   b.header = {
     kind: 'fact', id: f.id,
-    subject: named(b, 'subject', servedLine(store, ws, f.subject, 200), [{ id: f.id, kind: 'fact' }], f.uploadDerived === true),
+    subject: named(b, 'subject', servedLine(store, ws, overlayText(env.overlay, f.id, 'subject', f.subject), 200), [{ id: f.id, kind: 'fact' }], f.uploadDerived === true),
     status: f.status,
     lifecycle: f.lifecycle ?? 'current',
     version: f.version ?? 1,
     ...(f.workspaceId !== ws ? { source: f.workspaceId } : {}),
-    ...(entity ? { entity: { id: entity.id, name: named(b, 'entity_name', entity.name, [{ id: entity.id, kind: 'entity' }], upload) } } : {}),
+    ...(entity ? { entity: { id: entity.id, name: named(b, 'entity_name', entity.name, [{ id: entity.id, kind: 'entity' }], upload, HEADER_NAME_JSON, [entity.piece]) } } : {}),
     ...(upload ? { upload: true } : {}),
   };
   const factRef = [{ id: f.id, kind: 'fact' as const }];
-  push(b, { type: 'claim', text: servedLine(store, ws, f.claim, CLAIM_MAX) }, factRef, f.uploadDerived === true);
+  push(b, { type: 'claim', text: servedLine(store, ws, overlayText(env.overlay, f.id, 'claim', f.claim), CLAIM_MAX) }, factRef, f.uploadDerived === true);
   const criteria = redactServed(store, ws, f.criteria);
   if (criteria && typeof criteria === 'object' && Object.keys(criteria).length) push(b, { type: 'criteria', criteria }, factRef, f.uploadDerived === true);
   // Every item of the fact lists the fact, so a page that serves only its state still logs it (§12).
@@ -247,11 +256,15 @@ function expandFact(env: ReadEnv, id: string): Built {
     const edges = knowledgeRepos(store).relations.list({ sourceKind: 'fact', sourceId: f.id });
     for (const e of edges) {
       const names: Array<{ id: string; name: string; source?: string }> = [];
+      const pieces: ServedPiece[] = [];
       for (const eid of [e.fromEntityId, e.toEntityId]) {
         try {
           const ent = getEntity(store, env.scope, eid);
           // Each endpoint carries its source node when it is not the caller's (KS-7, gate nit).
-          if (aroundVisible(env, { kind: 'entity', entity: ent })) names.push({ id: ent.id, name: servedLine(store, ws, ent.name, 120), ...sourceLabel(env, ent.workspaceId) });
+          if (aroundVisible(env, { kind: 'entity', entity: ent })) {
+            names.push({ id: ent.id, name: servedLine(store, ws, ent.name, 120), ...sourceLabel(env, ent.workspaceId) });
+            pieces.push(entityNamePiece(store, ent.id, ent.name));
+          }
         } catch {
           // skip
         }
@@ -261,7 +274,7 @@ function expandFact(env: ReadEnv, id: string): Built {
         continue;
       }
       push(b, { type: 'relation', relation: e.type, from: names[0]!, to: names[1]! }, names.map((n) => ({ id: n.id, kind: 'entity' })),
-        names.some((n) => itemIsUploadDerived(store, n.id)));
+        names.some((n) => itemIsUploadDerived(store, n.id)), { pieces });
     }
   }
   return b;
@@ -309,7 +322,9 @@ function artifactBuilt(env: ReadEnv, a: Artifact, extra: Record<string, unknown>
   if (state.canonicalId !== a.id) refs.push({ id: state.canonicalId, kind: 'artifact' });
   const upload = state.uploadDerived;
   const b = built({}, refs, upload);
-  const title = a.title ? named(b, 'title', servedLine(store, ws, stripFences(a.title), 200), refs, upload) : undefined;
+  // The row's labels (title, address, flow, caption): each item that shows one lists the records behind them.
+  const labels = artifactLabelPieces(store, a.id);
+  const title = a.title ? named(b, 'title', servedLine(store, ws, stripFences(a.title), 200), refs, upload, HEADER_NAME_JSON, labels) : undefined;
   b.header = {
     kind: 'artifact', id: a.id, artifact_kind: a.kind, ...(title !== undefined ? { title } : {}), ...extra,
     ...(state.truncated ? { document_truncated: true } : {}),
@@ -321,8 +336,8 @@ function artifactBuilt(env: ReadEnv, a: Artifact, extra: Record<string, unknown>
   if (a.flow) meta.flow = servedLine(store, ws, stripFences(a.flow), 80);
   if (a.step !== undefined) meta.step = a.step;
   meta.extraction = extractionInfo(state);
-  push(b, meta, refs, upload);
-  if (a.description) push(b, { type: 'description', text: fenceEvidence(a.id, servedLine(store, ws, a.description, 1000)) }, refs, upload);
+  push(b, meta, refs, upload, meta.source_url !== undefined || meta.flow !== undefined || meta.step !== undefined ? { pieces: labels } : {});
+  if (a.description) push(b, { type: 'description', text: fenceEvidence(a.id, servedLine(store, ws, a.description, 1000)) }, refs, upload, { pieces: labels });
   b.notes.push(...extractionNotes(state));
   return { b, state };
 }
@@ -359,7 +374,12 @@ function expandArtifact(env: ReadEnv, id: string): Built {
     if (cap.note) item.note = fenceEvidence(a.id, servedLine(store, ws, cap.note, 300));
     if (cap.description) item.description = fenceEvidence(a.id, servedLine(store, ws, cap.description, 600));
     if (cap.entityId && !env.slice) item.entity_id = cap.entityId;
-    push(b, item, artRef, b.upload);
+    // The capture's own labels (council round 16, privacy/F10): judged by its writer, whatever the row serves, and
+    // marked by it too (council round 17): a duplicate capture by an exposed run is upload-derived text.
+    const piece = capturePiece(cap.id);
+    const upload = b.upload || piecesUploadDerived(store, [piece]);
+    if (upload) item.upload = true;
+    push(b, item, artRef, upload, { pieces: [piece] });
   }
   if (!env.slice && a.urlKey) {
     // Previous / next capture of the same page (another artifact = other bytes), text changed or not.
@@ -441,7 +461,7 @@ function expandEntity(env: ReadEnv, id: string): Built {
   } catch {
     throw expandNotFound(id);
   }
-  const b = built({ kind: 'entity', ...card.header }, card.headerRefs, card.headerUpload);
+  const b = built({ kind: 'entity', ...card.header }, card.headerRefs, card.headerUpload, card.headerPieces);
   // A line too long for a page points at `get_card <entity>` at that line (the entity card lists fewer
   // facts, so the line is found by its text, on a card built only then); a line only this fuller card
   // lists is recovered by this request at it.
@@ -457,7 +477,7 @@ function expandEntity(env: ReadEnv, id: string): Built {
     const m = env.pointerBudget(laterPageNeed('lines', text, next, plain.length - j - 1), 'get_card');
     return m === undefined ? undefined : { kind: 'get_card_line', tool: 'get_card', input: { ...cardInput, cursor: encodeCursor({ key, offset: j }), max_tokens: m } };
   };
-  for (const l of cardPageLines(card)) push(b, { type: 'line', text: l.text }, l.refs, l.upload, { recover: () => onCard(l.text) });
+  for (const l of cardPageLines(card)) push(b, { type: 'line', text: l.text }, l.refs, l.upload, { recover: () => onCard(l.text), pieces: l.pieces });
   return b;
 }
 
@@ -468,9 +488,9 @@ function expandNode(env: ReadEnv, id: string): Built {
   const view = narrowTo(env.store, env.scope, id);
   if (!view || !readableById(env.scope, modeOf(env), env.scope.nodeIds.includes(id))) throw expandNotFound(id);
   const card = nodeCard(env, view, modeOf(env));
-  const b = built({ kind: 'node', id, ...card.header }, card.headerRefs, card.headerUpload);
+  const b = built({ kind: 'node', id, ...card.header }, card.headerRefs, card.headerUpload, card.headerPieces);
   const recover = nodeLineRecover(env, id, modeOf(env), card);
-  cardPageLines(card).forEach((l, i) => push(b, { type: 'line', text: l.text }, l.refs, l.upload, { recover: () => recover(i) }));
+  cardPageLines(card).forEach((l, i) => push(b, { type: 'line', text: l.text }, l.refs, l.upload, { recover: () => recover(i), pieces: l.pieces }));
   return b;
 }
 
@@ -527,7 +547,11 @@ function expandRecord(env: ReadEnv, id: string, type: string): Built {
       }
       fields.push(['segment', red(p.segment)], ['audience', p.audience ?? 'external'], ['entity_id', p.entityId]);
       for (const [k, v] of Object.entries(p.profile ?? {})) {
-        fields.push([`profile.${k}`, { value: servedLine(store, ws, v?.value ?? '', 600), confidence: v?.confidence, evidence: v?.evidence }]);
+        fields.push([`profile.${k}`, {
+          value: servedLine(store, ws, overlayText(env.overlay, p.id, profileField(k, 'value'), v?.value ?? ''), 600),
+          confidence: v?.confidence,
+          evidence: v?.evidence ? overlayIds(env.overlay, p.id, profileField(k, 'evidence'), v.evidence) : v?.evidence,
+        }]);
       }
       break;
     }
@@ -553,9 +577,12 @@ function expandRecord(env: ReadEnv, id: string, type: string): Built {
       if (!r || !recordReadable(env, r.workspaceId) || (usableOnly(env.role) && !usable(r))) throw expandNotFound(id);
       home = r.workspaceId;
       recordType = 'recommendation';
-      name = red(r.title);
+      name = red(overlayText(env.overlay, r.id, 'title', r.title));
       status = r.status;
-      fields.push(['summary', servedLine(store, ws, r.summary, 3000)], ['criteria', red(r.criteria)], ['finding_ids', r.findingIds], ['priority', r.priority]);
+      fields.push(
+        ['summary', servedLine(store, ws, overlayText(env.overlay, r.id, 'summary', r.summary), 3000)], ['criteria', red(r.criteria)],
+        ['finding_ids', overlayIds(env.overlay, r.id, 'findingIds', r.findingIds)], ['priority', r.priority],
+      );
     }
   }
   const upload = itemIsUploadDerived(store, id);
@@ -594,7 +621,7 @@ function subjectOf(env: ReadEnv, b: Built, entityId: string): { id: string; name
     const upload = itemIsUploadDerived(env.store, e.id);
     b.headerRefs.push(...ref);
     b.upload ||= upload;
-    return { id: e.id, name: named(b, 'subject', servedLine(env.store, env.scope.workspaceId, e.name, 200), ref, upload) };
+    return { id: e.id, name: named(b, 'subject', servedLine(env.store, env.scope.workspaceId, e.name, 200), ref, upload, HEADER_NAME_JSON, [entityNamePiece(env.store, e.id, e.name)]) };
   } catch {
     return undefined; // an entity of another tree cannot happen; leave it out
   }
@@ -603,7 +630,8 @@ function subjectOf(env: ReadEnv, b: Built, entityId: string): { id: string; name
 /**
  * A flow version: header (kind, type `flow`, id, subject, flow type, variant, version, lifecycle, status,
  * primary, partial, source, upload); items: its fields (name, goal, entry point, stop reason, notable,
- * entity, state), one item per step (seq, action, observation, asked, error, screenshot, page), one per
+ * entity, state), one item per step (seq, action, observation, expected, expectation, mismatch, asked, error,
+ * screenshot, page), one per
  * check answer (question, answer, value, steps, mentions, note, origin), its other versions, and the
  * review counts of its subject and flow type. Synthesizer and interviewer read the current, usable
  * version only. The checklist score is not computed here.
@@ -646,13 +674,17 @@ function expandFlow(env: ReadEnv, id: string): Built {
 
   for (const s of r.flowSteps.list({ flowId: f.id }).sort((x, y) => x.seq - y.seq)) {
     const item: Item = { type: 'step', seq: s.seq, action: fence(s.action, FLOW_TEXT_MAX) };
-    if (s.observation) item.observation = fence(s.observation, FLOW_TEXT_MAX);
+    if (s.observation) item.observation = fence(overlayText(env.overlay, f.id, stepObservationField(s.seq), s.observation), FLOW_TEXT_MAX);
+    // Expected vs seen (review signals design §5.2); absent on a step saved without one.
+    if (s.expected) item.expected = fence(s.expected, FLOW_TEXT_MAX);
+    if (s.expectation) item.expectation = s.expectation;
+    if (s.mismatch) item.mismatch = s.mismatch;
     // Uncut (at most 50 labels of 200 characters): only the pager cuts, with its pointer.
     if (s.asked.length) item.asked = fenceEvidence(f.id, redactServed(store, ws, s.asked.join('\n')));
     if (s.error) item.error = fence(s.error, FLOW_TEXT_MAX);
     if (s.artifactId) item.artifact_id = s.artifactId;
     if (s.pageUrl) item.page_url = servedLine(store, ws, s.pageUrl, 400);
-    push(b, item, [...refs, ...(s.artifactId ? [{ id: s.artifactId, kind: 'artifact' }] : [])], upload);
+    push(b, item, [...refs, ...(s.artifactId ? [{ id: s.artifactId, kind: 'artifact' }] : [])], upload, s.expected ? { pieces: [expectedPiece(f.id, s.seq)] } : {});
   }
 
   // Check answers, general checklist first, each list in its item order.

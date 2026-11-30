@@ -233,8 +233,9 @@ describe('Flows page', () => {
     const item = document.querySelector('[data-override="fov_9"]') as HTMLElement;
     expect(item.textContent).toMatch(/Your company — email is better than Competitor B — email/);
     expect((document.querySelector('[data-override="fov_1"]') as HTMLElement).textContent).toMatch(/Competitor C is better than Competitor A/);
+    // One request per kind of data on the page (review signals WP-B: the node's evidence flags), none per ruling.
     expect(calls.filter((c) => c.method === 'GET').map((c) => c.path).sort()).toEqual([
-      `${F}/checklists?flowTypeId=fty_signup`, `${F}/rankings/fty_signup`, `${F}/types`,
+      '/api/workspaces/ws_1/evidence-flags', `${F}/checklists?flowTypeId=fty_signup`, `${F}/rankings/fty_signup`, `${F}/types`,
     ]);
   });
 
@@ -349,6 +350,52 @@ describe('Flows page', () => {
       body: { reaction: 'disagree', reason: 'fewer fields is not the point' },
     });
     expect(await screen.findByText(/you disagree with this simulated verdict/)).toBeTruthy();
+  });
+
+  it('review signals together: the evidence badge and the friction line on a row and the detail header, and a check shows its step mismatch', async () => {
+    const flag = {
+      id: 'evf_1', workspaceId: 'ws_1', itemType: 'flow', itemId: 'flw_b', citedId: 'art_1', cause: 'screenshot_changed', action: 'rewalk', status: 'open', uploadDerived: false,
+      createdAt: T, chain: [{ kind: 'artifact', id: 'art_1', change: 'new_capture', label: 'Sign-up page' }, { kind: 'flow', id: 'flw_b', change: 'cites', label: 'Sign-up by email' }],
+    };
+    routes['GET /api/workspaces/ws_1/evidence-flags'] = () => ({ flags: [flag] });
+    const r = ranking();
+    r.ranked[0] = { ...r.ranked[0]!, friction: { recorded: 3, notMet: 1, partly: 0, steps: 3 } };
+    const d = detail();
+    d.steps = d.steps.map((s) => (s.seq === 2 ? { ...s, expected: 'A password field', expectation: 'not_met' as const, mismatch: 'asked_more' as const } : { ...s, expected: 'x', expectation: 'met' as const }));
+    routes[`GET ${F}/flw_b`] = () => d;
+    await renderPage(r);
+    const row = rowEl('flw_b');
+    expect(await within(row).findByRole('button', { name: 'Evidence changed' })).toBeTruthy();
+    expect(within(row).getByText('1 of 3 steps not as expected')).toBeTruthy(); // on the row itself, no panel opened
+
+    fireEvent.click(within(rowEl('flw_b')).getByRole('button', { name: 'open' }));
+    expect(await screen.findByRole('heading', { name: 'Competitor B — Sign-up by email' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Evidence changed' })).toBeTruthy();
+    expect(screen.getByText('1 of 3 steps not as expected')).toBeTruthy();
+    const check = document.querySelector('tr[data-check="few_steps"]') as HTMLElement;
+    expect(within(check).getByText('step 2: not as expected: asked for more')).toBeTruthy();
+  });
+
+  it('round 13, ui/F18: the detail header shows every action in progress on the flow, one per task, with the open flag\'s button', async () => {
+    const chain = [{ kind: 'artifact', id: 'art_1', change: 'new_capture', label: 'Sign-up page' }, { kind: 'flow', id: 'flw_b', change: 'cites', label: 'Sign-up by email' }];
+    const base = { workspaceId: 'ws_1', itemType: 'flow', itemId: 'flw_b', citedId: 'art_1', cause: 'screenshot_changed', uploadDerived: false, createdAt: T, chain };
+    routes['GET /api/workspaces/ws_1/evidence-flags'] = () => ({
+      flags: [
+        { ...base, id: 'evf_1', action: 'rewalk', status: 'queued', taskId: 'tsk_1', task: { id: 'tsk_1', status: 'running', saved: [], runId: 'rrun_1' } },
+        { ...base, id: 'evf_2', citedId: 'fnd_3', cause: 'fact_replaced', action: 'recheck_fact', status: 'queued', taskId: 'tsk_2', task: { id: 'tsk_2', status: 'running', saved: [], runId: 'rrun_2' } },
+        { ...base, id: 'evf_3', citedId: 'art_2', action: 'rewalk', status: 'open' },
+      ],
+    });
+    routes[`GET ${F}/flw_b`] = () => detail();
+    await renderPage();
+    fireEvent.click(within(rowEl('flw_b')).getByRole('button', { name: 'open' }));
+    const heading = await screen.findByRole('heading', { name: 'Competitor B — Sign-up by email' });
+    const header = heading.parentElement as HTMLElement;
+    expect(await within(header).findByText('Walking again')).toBeTruthy();
+    expect(within(header).getByText('Re-checking the fact')).toBeTruthy();
+    expect(within(header).getByText('task tsk_1')).toBeTruthy();
+    expect(within(header).getByText('task tsk_2')).toBeTruthy();
+    expect(within(header).getByRole('button', { name: 'Evidence changed' })).toBeTruthy();
   });
 
   it('a review can be marked as not about this flow, with a reason', async () => {
@@ -531,7 +578,7 @@ describe('Flows page', () => {
         isRanked: false,
         overrides: [],
         ranked: [
-          row('flw_i1', 'Competitor B', { position: 0, checklist: 70, decidedBy: 'none' }),
+          row('flw_i1', 'Competitor B', { position: 0, checklist: 70, decidedBy: 'none', friction: { recorded: 3, notMet: 1, partly: 1, steps: 3 } }),
           row('flw_i2', 'Competitor A', { position: 0, decidedBy: 'none' }),
         ],
       });
@@ -547,6 +594,8 @@ describe('Flows page', () => {
     expect(r.queryByRole('button', { name: 'override' })).toBeNull();
     expect(r.queryByText('no comparison')).toBeNull();
     expect(screen.queryByText(/Rank score =/)).toBeNull();
+    // Unranked rows say how many steps were not as expected too (council round 5, ui/F9).
+    expect(r.getByText('2 of 3 steps not as expected')).toBeTruthy();
   });
 
   it('the persona filter ranks on one persona', async () => {

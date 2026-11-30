@@ -3,6 +3,7 @@ import { shortDate } from '../logic/format.js';
 import { auditLabel, modelLabel, useAudits, useExperimentComparison, useExperiments } from '../logic/experiments.js';
 import { isWithheld, WITHHELD_TEXT } from '../logic/stakeholders.js';
 import { formatRate } from '../logic/usage.js';
+import { PlantedDefects } from './PlantedDefects.js'; // planted-defect audits
 
 /** Learning loop WP-F: reviewer audits and A/B experiments (minimal views). */
 export function Experiments({ wsId }: { wsId: string }) {
@@ -10,6 +11,7 @@ export function Experiments({ wsId }: { wsId: string }) {
     <div>
       <h2>Audits &amp; experiments</h2>
       <Audits wsId={wsId} />
+      <PlantedDefects wsId={wsId} />
       <ExperimentsSection wsId={wsId} />
     </div>
   );

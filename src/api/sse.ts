@@ -9,6 +9,8 @@ export type SseOptions = {
   signal?: AbortSignal;
   /** The event as served; `undefined`: not sent (stakeholder design §7: withheld research). */
   serve?: (e: BusEvent) => BusEvent | undefined;
+  /** Events never sent, before `serve` (planted-defect audits: `namesPlantRun`). */
+  hide?: (e: BusEvent) => boolean;
 };
 
 /**
@@ -33,6 +35,7 @@ export function sseResponse(events: EventBus, opts: SseOptions = {}): Response {
       };
       const off = events.on((e: BusEvent) => {
         if (opts.workspaceId && e.workspaceId !== opts.workspaceId) return;
+        if (opts.hide?.(e)) return;
         const served = opts.serve ? opts.serve(e) : e;
         if (served) send(`data: ${JSON.stringify(served)}\n\n`);
       });

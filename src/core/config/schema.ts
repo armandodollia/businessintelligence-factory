@@ -371,6 +371,26 @@ export const auditConfigSchema = z.strictObject({
 });
 // --- end WP-F config ---------------------------------------------------------------------------
 
+// --- planted-defect audits (design 2026-11-26-review-signals-design.md §3.5) ----------------------
+/** The deterministic changes a plant makes (`learning/plants/mutators.ts`). */
+export const MUTATORS = ['figure', 'unsupported', 'wrong_citation', 'wrong_subject', 'overgeneralize', 'drop_qualifier', 'wrong_quote'] as const;
+export type Mutator = (typeof MUTATORS)[number];
+/** The outputs a plant can change. */
+export const PLANT_ITEM_TYPES = ['finding', 'recommendation', 'flow', 'persona'] as const;
+export type PlantItemType = (typeof PLANT_ITEM_TYPES)[number];
+/** `config.plants` (optional; every field defaulted). Read it through `plantSettings` (learning/plants/settings.ts). */
+export const plantsConfigSchema = z.strictObject({
+  /** Run plants with the weekly retro (default true). */
+  enabled: z.boolean().optional(),
+  /** Reviewer runs per business tree per week; a council plant uses one per blocking member (default 4). */
+  runsPerWeek: z.number().int().min(0).optional(),
+  /** Stop the week's plants once their recorded cost reaches this (USD, default 1). */
+  maxCostUsdPerWeek: z.number().min(0).optional(),
+  itemTypes: z.array(z.enum(PLANT_ITEM_TYPES)).min(1).optional(),
+  mutators: z.array(z.enum(MUTATORS)).min(1).optional(),
+});
+// --- end planted-defect audits config ------------------------------------------------------------
+
 // --- flow records and flow ranking (design 2026-11-14 §15) -----------------------------------------
 /** `config.flows` (optional; every field defaulted). Read it through `flowsSettings` (flows/config.ts). */
 export const flowsConfigSchema = z.strictObject({
@@ -706,6 +726,8 @@ export const bifConfigSchema = z
     lessons: lessonsConfigSchema.optional(),
     /** Learning loop WP-F: reviewer audit model and default size. */
     audit: auditConfigSchema.optional(),
+    /** Planted-defect audits: weekly runs and cost caps, item types and mutators (all defaulted). */
+    plants: plantsConfigSchema.optional(),
     /** Ruling R4: experiments on browser tasks (off by default). */
     experiments: experimentsConfigSchema.optional(),
     /** Flow records and flow ranking: thresholds, caps and the verdict model (all defaulted). */

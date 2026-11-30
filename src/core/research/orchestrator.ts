@@ -32,7 +32,8 @@ import { holdStarts, isPipelineLocked, PipelineBusyError, tryLockPipeline } from
 import { abortStoppable, hasStoppableWork, runStoppable, STOPPED_REQUEST_RESPONSE } from './stop.js';
 import { ESCALATION_KIND } from '../escalation/context.js';
 import { failureReason, runTaskWithReview } from './reviewLoop.js';
-import { applyTaskStatus } from './outputs.js';
+import { applyTaskStatus, requeueTask } from './outputs.js';
+import { reconcileAgentMds } from '../market/personas.js';
 import { recordTaskEndOutcomes } from '../learning/outcomes.js';
 import { policyDenialsSection } from '../policy/policyEvents.js'; // WP-D
 
@@ -40,6 +41,7 @@ import { policyDenialsSection } from '../policy/policyEvents.js'; // WP-D
 export const MAX_ORCHESTRATOR_ROUNDS = 2;
 import { isExperimentTask } from '../learning/runTags.js'; // learning loop WP-F
 import { retireExperimentOutputs } from './outputs.js'; // learning loop WP-F
+import { flagRepo, reopenStalledFlags } from '../evidenceFlags/store.js'; // review signals: a stopped re-synthesis opens its flags again
 
 /** Tasks currently executing in this process (so the drain loop never runs a task twice). */
 const active = new Set<string>();
@@ -372,7 +374,7 @@ export function orchestratorPromptWithReads(store: Store, config: BifConfig, rr:
   // KS-5: the claims of task findings shown above are a read as well.
   if (results.length) {
     const unique = [...new Map(results.map((r) => [r.id, r])).values()];
-    reads.push({ query: `task results ${rr.id}`, scope: 'node', results: unique, tokensReturned: resultTokens, uploadDerived: anyUploadDerived(store, unique) });
+    reads.push({ query: `task results ${rr.id}`, scope: 'node', results: unique, pieces: [], tokensReturned: resultTokens, uploadDerived: anyUploadDerived(store, unique) });
   }
   return { prompt: parts.join('\n\n'), reads };
 }
@@ -511,7 +513,7 @@ export async function drainTasks(deps: ResearchDeps, rr: ResearchRun): Promise<v
     const tasks = store.tasks.list({ runId: rr.id }).filter((t) => t.workspaceId === rr.workspaceId && !active.has(t.id));
     // A task restored to running/reviewing after its user request was answered, but with no live run.
     for (const t of tasks) {
-      if (t.status === 'running' || t.status === 'reviewing') store.tasks.update(t.id, { status: 'queued' });
+      if (t.status === 'running' || t.status === 'reviewing') requeueTask(store, t);
     }
     const queued = store.tasks.list({ runId: rr.id }).filter((t) => t.status === 'queued' && !active.has(t.id));
     if (queued.length) {
@@ -554,6 +556,10 @@ async function executePhase(deps: ResearchDeps, rr: ResearchRun): Promise<Resear
       const runner = deps.phaseRunners?.[rr.phase];
       if (!runner) throw new Error(`no runner configured for phase '${rr.phase}'`);
       await runner(rr.workspaceId, deps);
+    } else if (rr.seededBy) {
+      // Review signals WP-B: a seeded run (an evidence flag's re-synthesis) was inserted with its task
+      // queued. It has no orchestrator rounds: its tasks are drained as they are.
+      await drainTasks(deps, rr);
     } else {
       let rounds = orchestratorRounds(store, rr);
       if (rounds === 0) {
@@ -706,13 +712,18 @@ async function continuePipeline(deps: ResearchDeps, pipelineId: string): Promise
  * phases, progress, schedule) is persisted, so `resumeInterrupted` continues its remaining phases after
  * a restart. Holds the workspace's pipeline lock for the whole pipeline (taken synchronously, before
  * the first await), and rejects with `PipelineBusyError` when another pipeline holds it. `scheduleId`
- * tags the runs; a scheduled pipeline records "what changed" when it ends.
+ * tags the runs; a scheduled pipeline records "what changed" when it ends. `seed` (review signals
+ * WP-B) is called synchronously with the new pipeline, under the lock and before any phase runs: it may
+ * insert the first phase's research run (a seeded run, `seededBy`) with its task queued, which the
+ * pipeline then continues instead of starting a new run. The pipeline row and what `seed` writes are one
+ * transaction: a seed that throws leaves no pipeline (the call rejects with its error), so a restart never
+ * finds a running pipeline without its seeded run and starts an orchestrator for it.
  */
 export async function runPipeline(
   workspaceId: string,
   phases: Phase[] = ALL_PHASES,
   deps: ResearchDeps,
-  opts: { scheduleId?: string } = {},
+  opts: { scheduleId?: string; seed?: (pipeline: Pipeline) => void } = {},
 ): Promise<ResearchRun[]> {
   const release = tryLockPipeline(deps.store, workspaceId);
   if (!release) throw new PipelineBusyError(workspaceId);
@@ -726,7 +737,10 @@ export async function runPipeline(
       startedAt: new Date().toISOString(),
       ...(opts.scheduleId ? { scheduleId: opts.scheduleId } : {}),
     };
-    deps.store.pipelines.insert(pipeline);
+    deps.store.transaction(() => {
+      deps.store.pipelines.insert(pipeline);
+      opts.seed?.(pipeline); // review signals WP-B
+    });
     // Stoppable for this business alone (`stopResearch`).
     return await runStoppable(deps, workspaceId, (scoped) => continuePipeline(scoped, pipeline.id));
   } finally {
@@ -825,6 +839,8 @@ async function stopOnce(deps: ResearchDeps, workspaceId: string, inFlight: boole
       store.pipelines.update(p.id, { status: 'failed', endedAt: now });
       return p.id;
     });
+    // A flag's seeded re-synthesis that was stopped will not run again: its flags are open again.
+    const stoppedPipelines = new Set(pipelines);
     const stoppedRuns = new Set(researchRuns);
     const requeuedTasks: string[] = [];
     for (const t of store.tasks.list({ workspaceId })) {
@@ -840,9 +856,10 @@ async function stopOnce(deps: ResearchDeps, workspaceId: string, inFlight: boole
           closed.push(store.userRequests.update(r.id, { status: 'denied', response: STOPPED_REQUEST_RESPONSE, resolvedAt: now }));
         }
       }
-      store.tasks.update(t.id, { status: 'queued' });
+      requeueTask(store, t);
       requeuedTasks.push(t.id);
     }
+    reopenStalledFlags(store, flagRepo(store).list({ status: 'queued' }).filter((f) => f.pipelineId !== undefined && stoppedPipelines.has(f.pipelineId)));
     return {
       stopped: inFlight || researchRuns.length > 0 || pipelines.length > 0,
       researchRuns, pipelines, requeuedTasks, closedRequests: closed.map((r) => r.id),
@@ -923,7 +940,7 @@ export function resumeInterrupted(deps: ResearchDeps): ResumeReport {
     if (active.has(t.id)) continue;
     if (t.status === 'running' || t.status === 'reviewing') {
       if (liveRuns.has(t.runId)) {
-        store.tasks.update(t.id, { status: 'queued' });
+        requeueTask(store, t);
         requeuedTasks.push(t.id);
       } else {
         // Its research run is over (or unknown): nothing will run it again.
@@ -943,6 +960,8 @@ export function resumeInterrupted(deps: ResearchDeps): ResumeReport {
       waitingTasks.push(t.id);
     }
   }
+  // The files of the rows put back above, and of any write a crash cut off, follow the database (council round 9, F22).
+  reconcileAgentMds(store);
   const runs = store.researchRuns.list({ status: 'running' });
   const pipelines = store.pipelines.list({ status: 'running' });
   const piped = new Set(pipelines.map((p) => p.id));

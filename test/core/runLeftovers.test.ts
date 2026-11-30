@@ -153,7 +153,9 @@ describe("a Claude run's leftovers outside the data folder are removed however t
   });
 
   it('a timeout kill (a polite stop it ignores, then by force)', async () => {
-    const s = setup({ idleTimeoutMs: 400 });
+    // The idle watchdog is armed at spawn: under a loaded full run, 400 ms could pass before the fake CLI (a Node
+    // process) had even written its files, so the run was killed before there was anything to remove.
+    const s = setup({ idleTimeoutMs: 2_000 });
     const task = addTask(s.store, { status: 'running' });
     const pending = leavingRun(s, task.id, { ignoreSigterm: true });
     const run = await leftOver(s, task.id);

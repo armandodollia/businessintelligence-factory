@@ -159,7 +159,7 @@ export const submitCombinedProfileHandler: ExtraToolHandler = async (ctx, raw, d
       refs: [persona.id, ...allEvidence], promptVersion: ctx.promptVersion, createdAt: now,
     };
     store.decisions.insert(d);
-    // Written last, inside the transaction: a failed write rolls the profile and the Decision back.
+    // Written last, staged in the transaction: a failed write rolls the profile and the Decision back; in place once they commit.
     writeAgentMd(store, after);
     return d;
   });
@@ -250,8 +250,9 @@ export async function runCombine(workspaceId: string, deps: ResearchDeps): Promi
       const res = await runAgent(deps, {
         kind: 'retro', role: 'retro', workspaceId: persona.workspaceId, round: 1, attempt: 1, prompt: combinePrompt(store, persona), systemPrompt: system.text,
         model, needsBrowser: false, promptVersion: system.version,
-        // Both layers are internal text: the run never reaches the web.
+        // Both layers are internal text: the run never reaches the web, and every Decision of it is internal from its start.
         offline: true,
+        promptSources: { personas: [persona] },
         onStart: (ctx) => {
           runId = ctx.agentRunId;
           asked.set(ctx.agentRunId, state);

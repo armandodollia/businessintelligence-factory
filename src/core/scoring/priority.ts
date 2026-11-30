@@ -7,6 +7,7 @@ import { newId } from '../store/repos.js';
 import type { RunContext } from '../harness/tokens.js';
 import type { Criteria, Decision, PersonaFeedback, Recommendation } from '../types.js';
 import { sameTree } from '../workspace/tree.js';
+import { noteResave } from '../research/decisionsInEffect.js';
 import { CRITERIA, INVERTED_KEYS, RECOMMENDATION_KEYS, pctFraction, toNumber } from './criteria.js';
 
 export type PriorityConfig = { weights?: Record<string, number>; personaWeight?: number };
@@ -236,8 +237,12 @@ export function scoringToolHandlers(): Partial<Record<ToolName, ExtraToolHandler
           stableJson(prior.criteria) !== stableJson(next.criteria) ||
           stableJson([...prior.findingIds].sort()) !== stableJson([...next.findingIds].sort());
         if (!changed) {
-          // Identical replay: nothing new was judged — no second Decision (but it was re-submitted).
-          store.recommendations.update(id, { priority, ...tracking });
+          // Identical replay: nothing new was judged — no second Decision (but it was re-submitted; a retry's re-save
+          // after a requeue is recorded as its own, review signals round 14 follow-up).
+          store.transaction(() => {
+            store.recommendations.update(id, { priority, ...tracking });
+            noteResave(store, ctx, id);
+          });
           return { ok: true, data: { recommendationId: id, priority, duplicate: true } };
         }
         // A revision is a new judgment: record a new score Decision (ratings made after it join it).

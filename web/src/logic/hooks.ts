@@ -154,6 +154,26 @@ export function useBusEvents(workspaceId: string | null | undefined, onEvent: (e
   }, [workspaceId]);
 }
 
+/**
+ * Subscribes to the `BusEvent` streams of several workspaces for the component's lifetime (each event of
+ * its own workspace's stream), e.g. a page that waits for work running in another node.
+ */
+export function useBusEventsOf(workspaceIds: readonly string[], onEvent: (e: BusEvent) => void): void {
+  const ref = useRef(onEvent);
+  ref.current = onEvent;
+  const key = [...new Set(workspaceIds)].sort().join('\u0000');
+  useEffect(() => {
+    if (!key) return;
+    const offs = key.split('\u0000').map((ws) =>
+      subscribe(ws, (e) => {
+        if (e.workspaceId && e.workspaceId !== ws) return;
+        ref.current(e);
+      }),
+    );
+    return () => offs.forEach((off) => off());
+  }, [key]);
+}
+
 /** Plain form state, so views don't hold their own. */
 export function useForm<T extends Record<string, unknown>>(initial: T) {
   const initialRef = useRef(initial);

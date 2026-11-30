@@ -31,6 +31,8 @@ import { rootOf } from '../../workspace/tree.js';
 import { listFeedback } from '../../feedback/events.js';
 import { runPersonaLearning, type PersonaLearningReport } from '../../personas/learn.js';
 import { runUserPersonaLearning, type UserLearningReport } from '../../userPersona/learn.js';
+import { runWeeklyPlants } from '../plants/run.js'; // planted-defect audits
+import { plantsSince } from '../plants/store.js';
 import { activeRules } from './appendix.js';
 import { evaluateLessons, rulesWithEffect } from './engine.js';
 import { LessonPrivacy } from './privacy.js';
@@ -157,7 +159,8 @@ export function retroDigest(
   const privacy = new LessonPrivacy(store);
   const SOURCE_TITLES: Record<LessonSignal['source'], string> = {
     outcome: '# Decision outcomes', review_issue: '# Review issues', feedback: '# User feedback on agent output', rating: '# Rating disagreements',
-    failure: '# Run failures', policy: '# Policy denials', knowledge: '# Knowledge-store signals', audit: '# Reviewer audit misses', recorded: '# Recorded signals',
+    failure: '# Run failures', policy: '# Policy denials', knowledge: '# Knowledge-store signals', audit: '# Reviewer audit misses',
+    plant: '# Planted-defect misses', recorded: '# Recorded signals',
   };
   for (const source of Object.keys(SOURCE_TITLES) as Array<LessonSignal['source']>) {
     const mine = signals.filter((s) => s.source === source);
@@ -179,6 +182,25 @@ export function retroDigest(
         quotes.push({ text: `${s.refId}: ${q}`, refs: [{ id: s.refId, kind: s.source }], upload: false });
         quoted++;
       }
+    }
+  }
+
+  // Planted-defect audits of the window (design 2026-11-26-review-signals-design.md §3.6): per mutator and
+  // item type, the counts by verdict. Never a plant id or plant text: the retro's Decisions are ordinary ones
+  // (exported, sent live), so what it was shown of plants is counts only (§3.8).
+  const plants = plantsSince(store, rootWorkspaceId, window.since).filter((p) => inWin(p.createdAt));
+  counts.plants = plants.length;
+  if (plants.length) {
+    lines.push(heading('# Planted-defect audits'));
+    const groups = new Map<string, typeof plants>();
+    for (const p of plants) groups.set(`${p.mutator} ${p.itemType}`, [...(groups.get(`${p.mutator} ${p.itemType}`) ?? []), p]);
+    for (const [k, ps] of groups) {
+      const by = (v: string) => ps.filter((p) => p.verdict === v).length;
+      lines.push(line(
+        `${k}: ${by('caught')} caught, ${by('noticed')} noticed, ${by('failed_elsewhere')} failed elsewhere, ${by('missed')} missed` +
+          `${by('invalid') ? `, ${by('invalid')} invalid` : ''}${by('skipped') ? `, ${by('skipped')} skipped` : ''}`,
+        [],
+      ));
     }
   }
 
@@ -207,7 +229,7 @@ export function retroDigest(
       label: 'retro',
     },
   );
-  const active = counts.tasks! + counts.signals! + counts.feedbackEvents! + counts.costRows! > 0;
+  const active = counts.tasks! + counts.signals! + counts.feedbackEvents! + counts.costRows! + counts.plants! > 0;
   return { windowStart: window.since, windowEnd: window.until, briefing, counts, active };
 }
 
@@ -260,6 +282,10 @@ export async function runRetro(deps: ResearchDeps, workspaceId: string, opts: Ru
     }
     const now = opts.now ?? new Date();
     const retroId = newId('retro');
+    // Planted-defect audits (design 2026-11-26-review-signals-design.md §3.5): before the lessons engine, so
+    // this week's misses reach this week's lessons and digest; their failure never fails the retro. They are
+    // stamped a millisecond before the window's end (the window ends at `now`, exclusive).
+    const plantCounts = await runWeeklyPlants(deps, root, { now: new Date(now.getTime() - 1), retroId }).catch((): undefined => undefined);
     evaluateLessons({ store, config }, root, { now });
     // Persona learning (design 2026-11-15 §8): after the lessons engine, whatever the digest; its failure never fails the retro.
     const personaCounts = await runPersonaLearning(deps, root, { now, retroId }).catch((): PersonaLearningReport | undefined => undefined);
@@ -269,7 +295,8 @@ export async function runRetro(deps: ResearchDeps, workspaceId: string, opts: Ru
     const digest = retroDigest({ store, config }, root, window, settings.retro.model.provider);
     const base: RetroRecord = {
       id: retroId, rootWorkspaceId: root, status: 'running', triggeredBy: opts.triggeredBy ?? 'user', windowStart: window.since,
-      windowEnd: window.until, digest: { ...digest.counts, ...personaCounts, ...userCounts }, evidenceIds: digest.briefing.results.map((r) => r.id), proposalIds: [], createdAt: now.toISOString(),
+      windowEnd: window.until,
+      digest: { ...digest.counts, ...personaCounts, ...userCounts, ...(plantCounts ? { plantsRun: plantCounts.planted, plantsCaught: plantCounts.caught, plantsMissed: plantCounts.missed, plantsSkipped: plantCounts.skipped } : {}) }, evidenceIds: digest.briefing.results.map((r) => r.id), proposalIds: [], createdAt: now.toISOString(),
     };
     if (!digest.active || !digest.briefing.section) {
       return repo.insert({ ...base, status: 'skipped', endedAt: now.toISOString() });

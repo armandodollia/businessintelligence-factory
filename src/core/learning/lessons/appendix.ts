@@ -52,13 +52,18 @@ export function lessonsAppendix(store: Store, rootWorkspaceId: string, role: str
   if (lessonsOffFor(store, target)) return '';
   const rules = lessonRepos(store).rules.list({ rootWorkspaceId, status: 'active' }).filter((r) => r.role === role);
   if (!rules.length) return '';
+  return lessonsSection(rules.map(ruleLine));
+}
+
+/** The lessons section of a prompt with these rule lines (`ruleLine`). */
+export function lessonsSection(ruleLines: string[]): string {
   return [
     LESSONS_HEADING,
     '',
     'Rules learned from reviews, outcomes and feedback on earlier work in this business. Follow them unless your task says',
     'otherwise. The bracketed tag of each rule is a tracking marker: ignore it.',
     '',
-    ...rules.map(ruleLine),
+    ...ruleLines,
   ].join('\n');
 }
 

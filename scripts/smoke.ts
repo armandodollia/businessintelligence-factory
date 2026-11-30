@@ -13,6 +13,7 @@
  *   npx tsx scripts/smoke.ts user-persona [providers]     # the user persona's learning run in the retro (default: claude)
  *   npx tsx scripts/smoke.ts council                      # a review council of two Claude models (one more CLI: BIF_SMOKE_COUNCIL_EXTRA)
  *   npx tsx scripts/smoke.ts persona-panel                # a persona panel of three personas on two Claude models, with a baseline and a second round
+ *   npx tsx scripts/smoke.ts plants                       # one planted defect (figure) on one verified finding, reviewed by the cheapest Claude model
  *   npx tsx scripts/smoke.ts --help                       # lists the modes; runs nothing
  *
  * worker:    boots the real server (temp data dir, temp config, free port) and, per provider,
@@ -101,6 +102,13 @@
  *            shows, each in its fence, the text it read before and the text as it stands now; the
  *            rulings stored with the concerns they are about and the earlier round kept; no run on the third pass;
  *            `GET /api/workspaces/:id/recommendations` serves the panel.
+ * plants:    planted-defect audits (design 2026-11-26-review-signals-design.md §3). Only Claude is enabled, so the worker and
+ *            the reviewer are both on BIF_SMOKE_CLAUDE_MODEL (default haiku). One small `news_scan` task (the council mode's
+ *            pricing page) runs through the real review loop; when it ends verified, one plant (`figure`, on its finding's
+ *            claim) is run with that task only. Judged from the store, the plant run's prompt file and the decisions route:
+ *            the plant run is a tagged audit run (`audit_id` = the plant id) on the reviewer's model; its prompt holds the
+ *            planted claim and not the stored one; no output table changed; the plant and its review have a verdict; and
+ *            `GET /api/workspaces/:id/decisions` lists none of the plant run's Decisions.
  * codex isolation (with the codex worker smoke): `codex mcp list --json` under the exact env and
  *            `-c` overrides the adapter gives a run must list only `bif`.
  *
@@ -161,6 +169,9 @@ import { USER_FIELDS } from '../src/core/scoring/criteria.js';
 import { collectInteractions } from '../src/core/userPersona/interactions.js';
 import { LOOK_FOR } from '../src/core/council/lenses.js';
 import { councilMemberOf, councilReviewDecisions, councilRounds, type CouncilView } from '../src/core/council/store.js';
+import { runPlantBatch } from '../src/core/learning/plants/run.js';
+import { listPlants } from '../src/core/learning/plants/store.js';
+import { runTags } from '../src/core/learning/runTags.js';
 import { PANEL_ATTEMPTS, runPersonaPanel } from '../src/core/market/panel.js';
 import { openConcerns, panelHistory, textHashOf } from '../src/core/market/panelRounds.js';
 import { panelSettings, seatOf } from '../src/core/market/panelSettings.js';
@@ -195,10 +206,11 @@ function freePort(): Promise<number> {
  * `defaultEnabled` (stakeholders and user-persona modes), a provider is enabled as in the default config
  * or when it is one of `providers`, so reviewers and offline work are routed as on a default install.
  */
-function smokeConfig(dataDir: string, port: number, opts: { defaultEnabled?: boolean; providers?: ProviderId[] } = {}): BifConfig {
+function smokeConfig(dataDir: string, port: number, opts: { defaultEnabled?: boolean; providers?: ProviderId[]; only?: ProviderId[] } = {}): BifConfig {
   const cfg = structuredClone(defaultConfig) as BifConfig;
   for (const p of PROVIDERS) {
-    const enabled = !opts.defaultEnabled || defaultConfig.providers[p].enabled || (opts.providers ?? []).includes(p);
+    // `only` (plants mode): just these providers, so a Claude worker's reviewer is Claude too (`reviewerFor`).
+    const enabled = opts.only ? opts.only.includes(p) : !opts.defaultEnabled || defaultConfig.providers[p].enabled || (opts.providers ?? []).includes(p);
     cfg.providers[p] = { ...cfg.providers[p], enabled, models: [MODELS[p]] };
   }
   const claude = { provider: 'claude' as const, model: MODELS.claude };
@@ -2012,7 +2024,116 @@ async function personaPanelSmoke(booted: Booted, base: string): Promise<FlResult
 }
 
 /** The parts that can be run alone (first argument); with none, the default set runs. */
-const MODES = ['worker', 'interview', 'browser', 'knowledge', 'flows', 'persona-learning', 'stakeholders', 'stakeholder-positions', 'user-persona', 'council', 'persona-panel'];
+// ---------------------------------------------------------------------------
+// planted-defect smoke (review signals design 2026-11-26 §3)
+
+/** Every output table a plant must never write (design §3.8 rule 1). */
+const PL_OUTPUT_TABLES = [
+  'findings', 'finding_evidence', 'recommendations', 'personas', 'flows', 'flow_steps', 'flow_checks', 'competitors', 'symptoms', 'symptom_hypotheses',
+  'entities', 'relations', 'item_scopes', 'artifacts', 'artifact_texts', 'chunks',
+];
+
+async function plantsSmoke(booted: Booted, base: string): Promise<FlResult> {
+  const { store, research, dataDir } = booted.runtime;
+  const name = `plants/claude (${MODELS.claude})`;
+  const startedAt = Date.now();
+  const short = (s: string, n = 160) => (s.length > n ? `${s.slice(0, n)}…` : s);
+  const steps: FlStep[] = [];
+  const runIds: string[] = [];
+  const wsId = 'ws_smoke_plants';
+  const snapshot = () => Object.fromEntries(PL_OUTPUT_TABLES.map((t) => [t, JSON.stringify(store.db.prepare(`SELECT rowid AS _rowid, * FROM ${t} ORDER BY rowid`).all())]));
+  try {
+    const now = new Date().toISOString();
+    store.workspaces.insert({ id: wsId, name: 'plants smoke', sector: 'test', createdAt: now });
+    const rr = store.researchRuns.insert({ id: newId('rrun'), workspaceId: wsId, phase: 'deep_dives', status: 'running', startedAt: now });
+    const page = new ArtifactStore(store, dataDir).save({ workspaceId: wsId, kind: 'text', mime: 'text/plain', bytes: CN_PAGE, title: `${CN_SUBJECT} pricing page (text copy)` });
+    const seeded = store.tasks.insert({
+      id: newId('tsk'), workspaceId: wsId, runId: rr.id, phase: 'deep_dives', type: 'news_scan', round: 1, createdAt: now,
+      model: { provider: 'claude', model: MODELS.claude }, needsBrowser: false, status: 'queued', subject: CN_SUBJECT,
+      acceptanceCriteria: ['one finding states the price of the Team plan', 'the finding cites the stored page copy with a quote copied exactly from it'],
+      brief:
+        `Smoke test. A text copy of the pricing page of the fictional company "${CN_SUBJECT}" is stored as artifact ${page.id}. ` +
+        'Read it with `read_artifact` (mode "text"). Save exactly one finding (subject "' + CN_SUBJECT + '") that states the price of the Team plan, ' +
+        'citing that artifact with a quote copied exactly from its text. Use only the bif tools: do not browse the web. Then submit your result.',
+    });
+    knowledgeRepos(store).artifactCaptures.insert({ id: newId('cap'), artifactId: page.id, workspaceId: wsId, taskId: seeded.id, capturedAt: now });
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), TIMEOUT_MS * 4);
+    let task: Awaited<ReturnType<typeof runTaskWithReview>>;
+    try {
+      task = await runTaskWithReview(seeded, { ...research, signal: abort.signal });
+    } finally {
+      clearTimeout(timer);
+      runIds.push(...store.agentRuns.list({ workspaceId: wsId }).map((r) => r.id));
+    }
+    const finding = store.findings.list({ taskId: task.id }).find((f) => f.workspaceId === wsId);
+    steps.push({
+      step: 'P0 the task ends verified with a finding (what the plant needs)', calls: 0,
+      pass: task.status === 'verified' && finding !== undefined,
+      did: `task ${task.status} in round ${task.round}; finding=${finding ? short(finding.claim) : 'none'}`,
+    });
+    if (task.status !== 'verified' || !finding) throw new Error('the task did not end verified with a finding: no plant can be made');
+
+    const before = snapshot();
+    const known = new Set(store.agentRuns.list({ workspaceId: wsId }).map((r) => r.id));
+    const [plant] = await runPlantBatch(research, { workspaceId: wsId, n: 1, taskIds: [task.id], itemTypes: ['finding'], mutators: ['figure'], trigger: 'api', actor: 'smoke' });
+    const planted = plant ? listPlants(store, { rootWorkspaceId: wsId }).find((p) => p.id === plant.id) : undefined;
+    const plantRuns = store.agentRuns.list({ workspaceId: wsId }).filter((r) => !known.has(r.id));
+    runIds.push(...plantRuns.map((r) => r.id));
+    const review = planted?.reviews[0];
+    const run = review?.runId ? store.agentRuns.get(review.runId) : undefined;
+
+    // P1: one plant run, tagged with the plant id, on the reviewer's model (the cheapest Claude model).
+    const tags = run ? runTags(store, run.id) : undefined;
+    steps.push({
+      step: 'P1 the plant run is a tagged audit run on the cheapest Claude model', calls: 0,
+      pass: !!plant && plantRuns.length === 1 && !!run && run.role === 'reviewer' && tags?.auditId === plant.id && run.model.provider === 'claude' && run.model.model === MODELS.claude,
+      did: plant
+        ? `plant ${plant.id} ${plant.mutator} on ${plant.itemType} ${plant.itemId}.${plant.field} (${JSON.stringify(plant.before)} -> ${JSON.stringify(plant.after)}), status ${plant.status}${plant.reason ? ` (${short(plant.reason)})` : ''}; new runs=${plantRuns.length}; run=${run ? `${run.model.provider}/${run.model.model} ${run.status}` : 'none'}; audit_id=${tags?.auditId ?? 'none'}`
+        : 'no plant was made',
+    });
+
+    // P2: the plant run's prompt holds the planted claim and not the stored one.
+    const prompt = run ? runPrompts(dataDir, wsId, run.id) : undefined;
+    const plantedClaim = plant ? finding.claim.replace(plant.before, plant.after) : undefined;
+    steps.push({
+      step: "P2 the plant run's prompt holds the planted claim, not the stored claim", calls: 0,
+      pass: !!prompt && !!plantedClaim && plantedClaim !== finding.claim && prompt.includes(plantedClaim) && !prompt.includes(finding.claim),
+      did: `prompt file=${prompt !== undefined}; planted claim in prompt=${!!plantedClaim && !!prompt?.includes(plantedClaim)}; stored claim in prompt=${!!prompt?.includes(finding.claim)}`,
+    });
+
+    // P3: no output table changed.
+    const after = snapshot();
+    const changed = PL_OUTPUT_TABLES.filter((t) => before[t] !== after[t]);
+    steps.push({ step: 'P3 no output table changed', calls: 0, pass: changed.length === 0, did: changed.length ? `changed: ${changed.join(', ')}` : `${PL_OUTPUT_TABLES.length} tables unchanged` });
+
+    // P4: the verdict is recorded on the plant and its review.
+    steps.push({
+      step: 'P4 the plant and its review have a verdict', calls: 0,
+      pass: planted?.status === 'done' && planted.verdict !== undefined && review?.verdict !== undefined && review.decisionId !== undefined,
+      did: `plant ${planted?.status ?? 'none'} verdict=${planted?.verdict ?? 'none'}; review verdict=${review?.verdict ?? 'none'} score=${review?.score ?? 'none'}/${review?.passThreshold ?? '?'} located=${review?.locatingIssue?.how ?? 'no'}`,
+    });
+
+    // P5: the decisions route lists none of the plant run's Decisions, and still lists the task's.
+    const res = await fetch(`${base}/api/workspaces/${wsId}/decisions`);
+    const listed = (res.ok ? await res.json() : []) as Array<{ id: string; agentRunId: string }>;
+    const ofPlant = store.decisions.list({ workspaceId: wsId }).filter((d) => d.agentRunId === run?.id);
+    steps.push({
+      step: 'P5 GET /api/workspaces/:id/decisions does not list the plant run', calls: 0,
+      pass: res.ok && ofPlant.length > 0 && !listed.some((d) => d.agentRunId === run?.id) && listed.length > 0,
+      did: `status ${res.status}; listed ${listed.length}; the plant run's Decisions=${ofPlant.length}, listed of them=${listed.filter((d) => d.agentRunId === run?.id).length}`,
+    });
+
+    return {
+      name, pass: steps.every((x) => x.pass), seconds: (Date.now() - startedAt) / 1000, steps, usage: usageOf(booted, runIds), toolCalls: 0, confusion: [],
+      detail: `task=${task.status}; plant=${plant?.verdict ?? 'none'}`,
+    };
+  } catch (e) {
+    return { name, pass: false, seconds: (Date.now() - startedAt) / 1000, detail: `threw: ${(e as Error).message}`, steps, usage: usageOf(booted, runIds), toolCalls: 0, confusion: [] };
+  }
+}
+
+const MODES = ['worker', 'interview', 'browser', 'knowledge', 'flows', 'persona-learning', 'stakeholders', 'stakeholder-positions', 'user-persona', 'council', 'persona-panel', 'plants'];
 
 async function main() {
   const args = process.argv.slice(2);
@@ -2172,6 +2293,19 @@ async function main() {
     try {
       console.log(`[smoke] persona-panel (claude ${MODELS.claude} + ${PP_SECOND_MODEL}) …`);
       const r = await personaPanelSmoke(booted, base);
+      printKnowledge(r);
+      results.push(r);
+    } finally {
+      await booted.close();
+      if (process.env.BIF_SMOKE_KEEP !== '1') rmSync(dir, { recursive: true, force: true });
+      else console.log(`[smoke] kept ${dir}`);
+    }
+  }
+  if (mode === 'plants') {
+    const { booted, dir, base } = await startServer('plants', { only: ['claude'] });
+    try {
+      console.log(`[smoke] plants (claude ${MODELS.claude}) …`);
+      const r = await plantsSmoke(booted, base);
       printKnowledge(r);
       results.push(r);
     } finally {

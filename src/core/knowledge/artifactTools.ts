@@ -175,6 +175,6 @@ export function describeArtifact(
   if (art.description && !savedByCaller) {
     return { ok: false, error: `artifact '${art.id}' already has a description; only the run that saved it may replace it` };
   }
-  const updated = artifacts.setDescription(art.id, text);
+  const updated = artifacts.setDescription(art.id, text, { agentRunId: ctx.agentRunId, taskId: ctx.taskId });
   return { ok: true, value: { artifactId: art.id, description: updated.description ?? '', uploadDerived: updated.uploadDerived === true } };
 }

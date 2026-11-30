@@ -440,3 +440,49 @@ describe('the export and the knowledge store', () => {
     }
   });
 });
+
+describe('round 8, privacy/F15: the recommendation text in a round 2+ and baseline prompt is redacted', () => {
+  it('a tree password in the text read before and in the text as it stands now never reaches a round 2 prompt, a persona or the baseline', async () => {
+    const t = await panelFixture(opened, panel({ rounds: 3 }));
+    const PASSWORD = 'Zq9xK2mPw7Lr';
+    t.store.identities.insert({ id: 'idn_1', workspaceId: 'ws_a', site: 'x.test', name: 'n', email: 'n@x.test', password: PASSWORD, createdAt: 'now' });
+    t.edit('rec_1', `Do rec_1, the admin password is ${PASSWORD}`);
+    await runPersonaPanel('ws_a', t.deps);
+    const first = t.runs().filter((r) => recIdOf(r) === 'rec_1');
+    expect(first.length).toBeGreaterThan(0);
+    for (const r of first) expect(r.prompt).not.toContain(PASSWORD);
+    t.forgetRuns();
+    // Round 2: the earlier text (stored as it was read) and the current text both hold the password.
+    t.edit('rec_1', `Do rec_1 with a pilot, the admin password is still ${PASSWORD}`);
+    await runPersonaPanel('ws_a', t.deps);
+    const second = t.runs().filter((r) => recIdOf(r) === 'rec_1');
+    expect(second.map((r) => whoOf(r)).sort()).toEqual([BASELINE, FIELD, OPS, SMB].sort());
+    for (const r of second) {
+      expect(r.prompt).toContain('## Round 2: you read this recommendation before');
+      expect(r.prompt).toContain('with a pilot');
+      expect(r.prompt).not.toContain(PASSWORD);
+    }
+  });
+});
+
+describe('round 10, privacy/F15: a password split by a fence sequence never reaches a persona prompt', () => {
+  it('split by a fence run in round 1 and by an invisible character in round 2: no prompt holds the password once the fence strips them', async () => {
+    const t = await panelFixture(opened, panel({ rounds: 3 }));
+    const PASSWORD = 'Zq9xK2mPw7Lr';
+    t.store.identities.insert({ id: 'idn_1', workspaceId: 'ws_a', site: 'x.test', name: 'n', email: 'n@x.test', password: PASSWORD, createdAt: 'now' });
+    t.edit('rec_1', 'Do rec_1, the admin password is Zq9xK2<<<mPw7Lr');
+    await runPersonaPanel('ws_a', t.deps);
+    const first = t.runs().filter((r) => recIdOf(r) === 'rec_1');
+    expect(first.length).toBeGreaterThan(0);
+    for (const r of first) expect(r.prompt).not.toContain(PASSWORD);
+    t.forgetRuns();
+    t.edit('rec_1', 'Do rec_1 with a pilot, the admin password is still Zq9xK2m​Pw7Lr');
+    await runPersonaPanel('ws_a', t.deps);
+    const second = t.runs().filter((r) => recIdOf(r) === 'rec_1');
+    expect(second.length).toBeGreaterThan(0);
+    for (const r of second) {
+      expect(r.prompt).toContain('with a pilot');
+      expect(r.prompt).not.toContain(PASSWORD);
+    }
+  });
+});

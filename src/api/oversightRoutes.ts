@@ -76,7 +76,7 @@ export function mountOversightRoutes(app: Hono, deps: { store: Store; events: Ev
     const limit = limitOf(c.req.query('limit'));
     if (limit === null) return err(c, 400, 'limit must be a positive integer');
     if (limit !== undefined) filter.limit = limit;
-    return c.json(listPolicyEvents(store, filter));
+    return c.json(listPolicyEvents(store, { ...filter, excludePlantRuns: true })); // planted-defect audits (review signals design §3.8)
   });
 
   app.get('/api/workspaces/:id/bus-events', (c) => {
@@ -102,6 +102,7 @@ export function mountOversightRoutes(app: Hono, deps: { store: Store; events: Ev
     if (limit === null) return err(c, 400, 'limit must be a positive integer');
     if (limit !== undefined) q.limit = limit;
     const w = withholding(store); // stakeholder design §7: withheld research runs lose their error / reason text
-    return c.json(listBusEvents(store, q).map((e) => w.servedStoredBusEvent(e)));
+    // Planted-defect audits (review signals design §3.8): a plant run's rows are never listed.
+    return c.json(listBusEvents(store, { ...q, excludePlantRuns: true }).map((e) => w.servedStoredBusEvent(e)));
   });
 }

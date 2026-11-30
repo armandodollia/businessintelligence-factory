@@ -96,6 +96,13 @@ export interface Flow {
   confirmCount: number;
   createdAt: string;
 }
+/** Whether what a first-time user would expect after a step's action held (review signals design §5.1). */
+export const EXPECTATIONS = ['met', 'partly', 'not_met'] as const;
+export type Expectation = (typeof EXPECTATIONS)[number];
+/** How a step that was `partly` or `not_met` differed from the expectation. */
+export const MISMATCH_KINDS = ['asked_more', 'extra_step', 'cost_or_plan', 'missing_option', 'different_result', 'error', 'other'] as const;
+export type MismatchKind = (typeof MISMATCH_KINDS)[number];
+
 export interface FlowStep {
   flowId: string;
   seq: number;
@@ -106,6 +113,16 @@ export interface FlowStep {
   error?: string;
   artifactId?: string;
   pageUrl?: string;
+  /**
+   * What a first-time user from the node's audience would expect to see after the action, written by
+   * the worker before acting. Absent on steps saved before expectations existed ("not recorded").
+   * Third-party-like text: stored redacted and fence-stripped like `observation`. Not in `stepsHash`.
+   */
+  expected?: string;
+  /** Set together with `expected`. */
+  expectation?: Expectation;
+  /** Set exactly when `expectation` is `partly` or `not_met`. */
+  mismatch?: MismatchKind;
 }
 
 export type CheckAnswer = 'pass' | 'fail' | 'na' | 'recorded' | 'reported_problem' | 'no_signal' | 'disputed';

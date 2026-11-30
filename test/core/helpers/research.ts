@@ -19,6 +19,8 @@ export type Picker = (req: AgentRequest) => FakeScript | undefined;
 
 export type SetupOptions = {
   dir?: string;
+  /** Keep the database in memory (files such as a persona's agent.md still go to `dir`): for tests that open many stores. */
+  memoryDb?: boolean;
   config?: (c: BifConfig) => void;
   extraHandlers?: (deps: Omit<ToolHandlerDeps, 'extraHandlers'>) => Partial<Record<ToolName, ExtraToolHandler>>;
   pick?: Picker;
@@ -26,7 +28,7 @@ export type SetupOptions = {
 
 export function researchSetup(opened: Store[], opts: SetupOptions = {}) {
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'bif-research-'));
-  const store = openStore(join(dir, 'bif.db'));
+  const store = openStore(opts.memoryDb ? ':memory:' : join(dir, 'bif.db'));
   opened.push(store);
   const config = structuredClone(defaultConfig);
   config.dataDir = dir;

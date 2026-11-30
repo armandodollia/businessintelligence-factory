@@ -1,12 +1,14 @@
 import { Fragment, useState } from 'react';
-import { blendText, flowLabel, ignoredRulingsText, personaLabel, plural, reviewsText, scoreText, stopText, waitingText, winsText } from '../logic/flows.js';
+import { useEvidenceFlags, type EvidenceFlagsState } from '../logic/evidenceFlags.js';
+import { blendText, flowLabel, ignoredRulingsText, personaLabel, plural, reviewsText, scoreText, waitingText, winsText } from '../logic/flows.js';
 import { useFlowChecklists, useFlowRanking, useFlowTypes } from '../logic/hooks.js';
 import type { RankedFlowRow } from '../logic/types.js';
+import { EvidenceBadge } from './EvidenceChanged.js';
 import { FlowDetail } from './FlowDetail.js';
 import { ChecklistPanel } from './flows/ChecklistPanel.js';
 import { FlowCompare } from './flows/FlowCompare.js';
 import { FlowProposals } from './flows/FlowProposals.js';
-import { OverrideList, RowBadges } from './flows/parts.js';
+import { OverrideList, RowBadges, UnrankedNotes } from './flows/parts.js';
 import { RowPanel, type RowMode } from './flows/RowPanel.js';
 
 type Shown = { kind: 'ranking' } | { kind: 'flow'; flowId: string } | { kind: 'compare'; a: string; b: string };
@@ -29,6 +31,7 @@ export function Flows({ wsId }: { wsId: string }) {
     null;
   const fr = useFlowRanking(wsId, typeId, { ...(personaId ? { personaId } : {}), allVariants });
   const cl = useFlowChecklists(wsId, typeId);
+  const ef = useEvidenceFlags(wsId);
   const typeName = ft.types.find((t) => t.id === typeId)?.name ?? 'this flow type';
   const back = () => setShown({ kind: 'ranking' });
 
@@ -75,6 +78,8 @@ export function Flows({ wsId }: { wsId: string }) {
           {shown.kind === 'ranking' && typeId && (
             <>
               <Ranking
+                ef={ef}
+                wsId={wsId}
                 fr={fr}
                 personaId={personaId}
                 setPersonaId={setPersonaId}
@@ -104,6 +109,8 @@ export function Flows({ wsId }: { wsId: string }) {
 }
 
 function Ranking({
+  ef,
+  wsId,
   fr,
   personaId,
   setPersonaId,
@@ -112,6 +119,8 @@ function Ranking({
   onOpen,
   onCompare,
 }: {
+  ef: EvidenceFlagsState;
+  wsId: string;
   fr: ReturnType<typeof useFlowRanking>;
   personaId: string;
   setPersonaId: (id: string) => void;
@@ -183,7 +192,7 @@ function Ranking({
                 <tr data-flow={row.flowId}>
                   <td>{unranked ? '—' : row.position}</td>
                   <td>
-                    <b>{labelOf(row)}</b>
+                    <b>{labelOf(row)}</b> <EvidenceBadge ef={ef} wsId={wsId} itemType="flow" itemId={row.flowId} />
                     <div className="small muted">{row.flow.name}</div>
                   </td>
                   <td>{scoreText(row.rankScore)}</td>
@@ -192,12 +201,7 @@ function Ranking({
                   <td>{reviewsText(row.reviews)}</td>
                   <td>
                     {unranked ? (
-                      row.partial && (
-                        <div className="badges">
-                          <span className="tag">partial</span>
-                          <div className="small muted">{stopText(row.flow)}</div>
-                        </div>
-                      )
+                      <UnrankedNotes row={row} />
                     ) : (
                       <RowBadges row={row} ranked={rows} noPersonas={r.noPersonas} overrides={r.overrides} />
                     )}

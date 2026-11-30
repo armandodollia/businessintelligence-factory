@@ -1,5 +1,7 @@
+import { useEvidenceFlags } from '../logic/evidenceFlags.js';
 import { usePersonaLearning, usePersonas } from '../logic/hooks.js';
 import { CriterionRating } from './CriterionRating.js';
+import { EvidenceBadge } from './EvidenceChanged.js';
 import { EvidenceList } from './EvidenceList.js';
 import { LastReviewNote } from './LastReviewNote.js';
 import { Learning } from './personas/Learning.js';
@@ -8,6 +10,7 @@ export function Personas({ wsId }: { wsId: string }) {
   const ps = usePersonas(wsId);
   const { personas, loading, error } = ps;
   const learning = usePersonaLearning(wsId);
+  const ef = useEvidenceFlags(wsId);
   return (
     <div>
       <h2>Audience & Personas</h2>
@@ -27,7 +30,8 @@ export function Personas({ wsId }: { wsId: string }) {
             <b>{p.segment}</b> <span className="tag">{p.slug}</span>
             {p.audience && <span className="tag">{p.audience}</span>}
             {p.status && <span className={`status ${p.status}`}>{p.status}</span>}
-            <span className="muted"> v{p.version} · {p.agentMdPath}</span>
+            <span className="muted"> v{p.version} · {p.agentMdPath}</span>{' '}
+            <EvidenceBadge ef={ef} wsId={wsId} itemType="persona" itemId={p.id} />
           </div>
           {ps.needsReviewFlag(p) && p.lastReview && <LastReviewNote review={p.lastReview} wsId={wsId} />}
           <label className="muted small">

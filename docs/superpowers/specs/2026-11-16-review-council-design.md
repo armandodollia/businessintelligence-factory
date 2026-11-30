@@ -325,9 +325,12 @@ members on the cheapest models; Codex and OpenCode members when those CLIs work 
 `.claude/skills/council/SKILL.md`: the source skill with BIF's terms. Members review a feature
 branch against its plan and spec; lenses `correctness`, `acceptance` (plan tasks and spec sections),
 `privacy` (BIF's rules: no data across trees, upload-derived text out of exports, minimal reviewer
-slices), `test-value` and `rewrite`. Members are started through whatever the session has: subagents
-on different models, and the Codex and OpenCode CLIs when installed; an unavailable one is reported.
-The score table goes in the final report (BIF merges to `main` without pull requests).
+slices), `test-value` and `rewrite`. Members are started as Claude Opus 5.5 (or newer) subagents and
+through the Codex CLI on GPT Sol 6.2 (or newer) at high effort, never on Claude Fable or Sonnet and
+never through OpenCode; members never discuss with each other, and rounds go on until the council
+passes (the owner's rules, 2026-11-27; until then: subagents on different models and the Codex and
+OpenCode CLIs, at most `rounds` rounds). An unavailable member is reported. The score table goes in the
+final report (BIF merges to `main` without pull requests).
 
 ## 12. As built
 

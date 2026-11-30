@@ -11,12 +11,31 @@ export type Store = Repos & {
   schemaVersion(): number;
   /** Runs `fn` inside a transaction (BEGIN IMMEDIATE / COMMIT, ROLLBACK on throw). */
   transaction<R>(fn: () => R): R;
+  /**
+   * Runs `fn` once the current transaction has committed, or `undo` (if given) when it rolls back; outside a
+   * transaction, `fn` now. How a transaction's writer touches files (`store/stagedFiles.ts`): a file a row describes
+   * never changes before the row is durable (review signals council round 9, correctness/F22).
+   */
+  afterCommit(fn: () => void, undo?: () => void): void;
   close(): void;
 };
 
 function userVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
   return Number(row?.user_version ?? 0);
+}
+
+/** Runs each of `fns` even when one before it throws, then throws the first error. */
+function runEach(fns: Array<() => void>): void {
+  let failure: unknown;
+  for (const f of fns) {
+    try {
+      f();
+    } catch (e) {
+      failure ??= e;
+    }
+  }
+  if (failure !== undefined) throw failure;
 }
 
 /** Applies pending migrations, each in its own transaction. Safe to call repeatedly. */
@@ -54,6 +73,7 @@ export function openStore(dbPath: string): Store {
     throw e;
   }
   let depth = 0;
+  let committed: Array<{ fn: () => void; undo?: () => void }> = [];
   const repos = createRepos(db);
   // Backstop for every writer (dispatcher, harness, other sections' handlers): identity passwords
   // never reach the decision log. Callers should still redact before emitting bus events.
@@ -68,16 +88,30 @@ export function openStore(dbPath: string): Store {
       if (depth > 0) return fn();
       db.exec('BEGIN IMMEDIATE');
       depth++;
+      let out: R;
       try {
-        const out = fn();
+        out = fn();
         db.exec('COMMIT');
-        return out;
       } catch (e) {
+        const undone = committed;
+        committed = [];
         db.exec('ROLLBACK');
+        // Best effort (a temporary file left behind): the transaction's own error is the one thrown.
+        try {
+          runEach(undone.map((c) => c.undo ?? (() => {})));
+        } catch {}
         throw e;
       } finally {
         depth--;
       }
+      const after = committed;
+      committed = [];
+      runEach(after.map((c) => c.fn));
+      return out;
+    },
+    afterCommit(fn: () => void, undo?: () => void): void {
+      if (depth > 0) committed.push({ fn, ...(undo ? { undo } : {}) });
+      else fn();
     },
     close: () => {
       if (db.isOpen) db.close();

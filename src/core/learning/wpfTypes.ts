@@ -57,6 +57,9 @@ export interface ReviewerAudit {
   endedAt?: string;
 }
 
+/** The reviewer-audit miss rate of a window (`windowAuditMissRate`): `rate` as `AuditSummary.missRate`, `n` = agree + miss. */
+export type AuditMissRate = { rate: number | null; n: number };
+
 /** Counts over a list of audits. `missRate` = miss / (agree + miss); null without valid audits. */
 export type AuditSummary = { total: number; agree: number; miss: number; invalid: number; skipped: number; running: number; missRate: number | null };
 

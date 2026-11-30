@@ -11,10 +11,12 @@ import {
   stopText,
   STRENGTH_WORDS,
 } from '../logic/flows.js';
+import { useEvidenceFlags } from '../logic/evidenceFlags.js';
 import { formatValue, safeHref, shortDate } from '../logic/format.js';
 import { useFlow } from '../logic/hooks.js';
 import type { CheckAnswer, FlowDetailView, FlowReaction, FlowTypeRow } from '../logic/types.js';
-import { ExternalLink, OverrideList, ReasonBox, reasonOf, StepStrip } from './flows/parts.js';
+import { EvidenceBadge } from './EvidenceChanged.js';
+import { CheckStepMismatches, ExternalLink, OverrideList, ReasonBox, reasonOf, StepStrip } from './flows/parts.js';
 
 type Detail = ReturnType<typeof useFlow>;
 type Verdict = FlowDetailView['verdicts'][number];
@@ -27,6 +29,7 @@ type Check = FlowDetailView['checks'][number];
  */
 export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; flowId: string; flowTypes: FlowTypeRow[]; onBack: () => void }) {
   const f = useFlow(wsId, flowId);
+  const ef = useEvidenceFlags(wsId);
   const d = f.detail;
   const back = (
     <button type="button" className="link" onClick={onBack}>
@@ -59,6 +62,7 @@ export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; 
         )}
         {!d.current && <span className="tag">earlier version</span>}
         {d.upload && <span className="tag upload">rests on material you uploaded</span>}
+        <EvidenceBadge ef={ef} wsId={wsId} itemType="flow" itemId={d.flow.id} />
         <span className="muted">
           version {d.flow.version} · first seen {shortDate(d.flow.firstSeenAt)}
         </span>
@@ -203,6 +207,7 @@ function CheckRow({ c, f, stepAnchor }: { c: Check; f: Detail; stepAnchor: (seq:
           {c.stepRefs.length > 0 && c.mentionRefs.length > 0 && ' · '}
           {c.mentionRefs.length > 0 && <span>{`${c.mentionRefs.length} review${c.mentionRefs.length === 1 ? '' : 's'}`}</span>}
           {c.stepRefs.length === 0 && c.mentionRefs.length === 0 && <span className="muted">—</span>}
+          <CheckStepMismatches stepRefs={c.stepRefs} steps={f.detail?.steps ?? []} />
         </td>
         <td>
           <button type="button" className="link" onClick={() => setOpen(!open)}>

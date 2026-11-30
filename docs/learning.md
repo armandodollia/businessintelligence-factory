@@ -107,6 +107,7 @@ Per role and per business, BIF watches recurring problems:
 - knowledge-store signals (zero-result searches, unused reads, duplicates, missing captions, rejected
   quotes);
 - reviewer-audit misses (below);
+- planted defects the reviewer passed (below);
 - signals other features record (`recordLessonSignal`; a note is kept only when it names a task, run
   or item that is not upload-derived or exposed).
 
@@ -166,6 +167,79 @@ reviewer lesson signal for its tree. An auditor without a valid review is `inval
 Start one from the **Audits & experiments** page or `POST /api/workspaces/:id/audits {n?, taskIds?}`.
 Schedule them with a cron (`POST /api/workspaces/:id/audit-schedules {cron, n}`), run by the normal
 scheduler, the same way as the weekly retro.
+
+## Planted-defect audits
+
+An audit that only re-reviews says little when both reviewers pass everything. A planted-defect audit
+measures the reviewer instead: BIF takes an output that already passed review, plants one known defect
+in a copy of it, and has the reviewer review that copy again. The share of plants it catches is its
+catch rate. Design: `docs/superpowers/specs/2026-11-26-review-signals-design.md` §3.
+
+**What gets planted.** One deterministic change to one field of one verified, current output
+(findings, recommendations, flow steps and segment personas), written by code, never by a model:
+
+| Defect | What it changes |
+|---|---|
+| changed figure (`figure`) | the first price, percentage, count or date: a number ×1.5, a year +1 |
+| unsupported claim (`unsupported`) | appends a fixed assertion the evidence does not support |
+| wrong citation (`wrong_citation`) | swaps a cited id for another id of the task's review slice |
+| wrong subject (`wrong_subject`) | renames the subject to another company of the business |
+| overgeneralized (`overgeneralize`) | some → all, often → always, may → will |
+| dropped qualifier (`drop_qualifier`) | removes "up to", "about", "for annual plans", "in the EU" |
+| altered quote (`wrong_quote`) | changes one word inside a quotation in the output text |
+
+Outputs of private research, withheld research, upload-derived or upload-exposed items and
+stakeholder personas are never planted. The same item, field and defect is planted once.
+
+**The replay.** The planted task's final review round is replayed with the planted field in place of
+the stored one: in the reviewer prompt, the deliverable and `expand` of the planted item. The evidence
+(artifacts, chunks, quotes, other items) is what a normal reviewer reads. Nothing says a plant is
+there. The reviewer is the one production would use now: the task's reviewer, or each blocking member
+of its review council on its own with its council section. It runs with its current lesson rules (so a
+rule learned from missed plants shows in later catch rates), stored lessons-off, tagged with the plant
+id as its audit id.
+
+**Verdicts.** A review *locates* the plant when a blocking or substantive issue names the planted item
+(in `where`, `evidence` or its text), or names the planted span or the swapped-in id. Then:
+
+- `caught`: the review fails and an issue locates the plant;
+- `noticed`: an issue locates it but the review passes;
+- `failed_elsewhere`: the review fails without locating it;
+- `missed`: it passes and nothing locates it;
+- `invalid`: no valid review (a council member that cannot start makes the council's verdict invalid).
+
+Catch rate = caught / (caught + noticed + failed elsewhere + missed). A reviewer that fails everything
+with vague issues gets `failed_elsewhere`, not `caught`. A council's verdict comes from its members'
+reviews merged by the council's rules.
+
+**Learning.** A missed or noticed plant is a `plant:<defect>` lesson signal for the reviewer, once per
+defect and task, and the rule text comes from the defect's name (for example "check every number,
+price and date in it against the copy it cites"). A plant writes its outcome (`weak-review` when
+missed, `confirmed` when caught, source `planted_defect`) on the plant run's own Decision, never on the
+original review: that review judged the real output and was right.
+
+**When and how much.** The weekly retro runs the week's plants before the lessons engine (a failure
+never fails the retro), and its digest has a line per defect and item type with counts only.
+By default 4 reviewer runs and $1 per business per week (a council plant uses one run per blocking
+member), set in [configuration.md](configuration.md#plants). No plant runs once the business has spent
+90% of a configured budget, so plants never ask you to extend one. What is not run is recorded as
+skipped with the reason. Start more from the **Audits & experiments** page (at most 10 per request;
+the cost cap still applies).
+
+**Where you see them.** The **Audits & experiments** page has a "Planted defects" section: this week's
+runs and cost against the caps, the list, and each plant's before and after side by side, labelled
+"planted defect, not real research", with each reviewer's verdict. The **Metrics** page has a
+"Reviewer catch rate" table by reviewer model, prompt version and lens, per defect, with the
+reviewer-audit miss rate of the same window beside it. A group with fewer than 10 plants says "too few
+plants". Plants never change research and never appear anywhere else: see
+[privacy-and-export.md](privacy-and-export.md#planted-defects).
+
+| Route (under `/api/workspaces/:id`) | Does |
+|---|---|
+| `GET …/plants?groupBy=model\|prompt_version\|lens\|mutator\|item_type` | summary, catch rates and the plants (no plant text) |
+| `GET …/plants/catch-rates?since=&until=` | the Metrics page's catch-rate table of the window and the reviewer-audit miss rate of the same window |
+| `GET …/plants/:plantId` | one plant with its before and after text and each review |
+| `POST …/plants {n?, taskIds?, itemTypes?, mutators?}` | starts a batch (202) |
 
 ## Experiments
 

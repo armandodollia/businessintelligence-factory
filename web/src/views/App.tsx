@@ -48,13 +48,13 @@ export function App() {
         {route.name === 'workspaces' && <Workspaces />}
         {route.name === 'settings' && <Settings />}
         {route.name === 'feedback' && <SendFeedback />}
-        {route.name === 'workspace' && <WorkspaceShell key={route.wsId} wsId={route.wsId} page={route.page} />}
+        {route.name === 'workspace' && <WorkspaceShell key={route.wsId} wsId={route.wsId} page={route.page} {...(route.path ? { path: route.path } : {})} />}
       </main>
     </div>
   );
 }
 
-function WorkspaceShell({ wsId, page }: { wsId: string; page: WorkspacePage }) {
+function WorkspaceShell({ wsId, page, path }: { wsId: string; page: WorkspacePage; path?: string[] }) {
   const { workspace, parent } = useWorkspace(wsId);
   return (
     <div>
@@ -75,12 +75,12 @@ function WorkspaceShell({ wsId, page }: { wsId: string; page: WorkspacePage }) {
         ))}
       </nav>
       {page !== 'research' && <PendingRequests wsId={wsId} />}
-      <Page wsId={wsId} page={page} />
+      <Page wsId={wsId} page={page} {...(path ? { path } : {})} />
     </div>
   );
 }
 
-function Page({ wsId, page }: { wsId: string; page: WorkspacePage }) {
+function Page({ wsId, page, path }: { wsId: string; page: WorkspacePage; path?: string[] }) {
   switch (page) {
     case 'map':
       return <BusinessMap wsId={wsId} />;
@@ -91,7 +91,7 @@ function Page({ wsId, page }: { wsId: string; page: WorkspacePage }) {
     case 'stakeholders': // stakeholder personas
       return <Stakeholders wsId={wsId} />;
     case 'research':
-      return <Research wsId={wsId} />;
+      return <Research wsId={wsId} {...(path ? { path } : {})} />;
     case 'findings':
       return <Findings wsId={wsId} />;
     case 'competitors':

@@ -1,4 +1,7 @@
-/** Hash router: `#/`, `#/settings`, `#/feedback`, `#/w/<workspaceId>/<page>`. */
+/**
+ * Hash router: `#/`, `#/settings`, `#/feedback`, `#/w/<workspaceId>/<page>`, and `#/w/<workspaceId>/<page>/<more…>`
+ * for one thing on a page (`path`; the Research page reads `<runId>/<taskId>`, one task).
+ */
 import { useEffect, useState } from 'react';
 
 export const WORKSPACE_PAGES = [
@@ -28,7 +31,7 @@ export type Route =
   | { name: 'workspaces' }
   | { name: 'settings' }
   | { name: 'feedback' }
-  | { name: 'workspace'; wsId: string; page: WorkspacePage };
+  | { name: 'workspace'; wsId: string; page: WorkspacePage; path?: string[] };
 
 const PAGES = new Set<string>(WORKSPACE_PAGES.map((p) => p.page));
 
@@ -38,7 +41,8 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === 'feedback') return { name: 'feedback' };
   if (parts[0] === 'w' && parts[1]) {
     const page = parts[2] && PAGES.has(parts[2]) ? (parts[2] as WorkspacePage) : 'map';
-    return { name: 'workspace', wsId: parts[1], page };
+    const path = page === parts[2] ? parts.slice(3) : [];
+    return { name: 'workspace', wsId: parts[1], page, ...(path.length ? { path } : {}) };
   }
   return { name: 'workspaces' };
 }
@@ -52,12 +56,12 @@ export function href(route: Route): string {
     case 'feedback':
       return '#/feedback';
     case 'workspace':
-      return `#/w/${encodeURIComponent(route.wsId)}/${route.page}`;
+      return `#/w/${encodeURIComponent(route.wsId)}/${route.page}${(route.path ?? []).map((x) => `/${encodeURIComponent(x)}`).join('')}`;
   }
 }
 
-export const workspaceHref = (wsId: string, page: WorkspacePage = 'map') =>
-  href({ name: 'workspace', wsId, page });
+export const workspaceHref = (wsId: string, page: WorkspacePage = 'map', ...path: string[]) =>
+  href({ name: 'workspace', wsId, page, ...(path.length ? { path } : {}) });
 
 export function useHashRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));

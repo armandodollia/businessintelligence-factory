@@ -59,7 +59,7 @@ describe('lessons engine: adding rules', () => {
     const issues = xs.map((x, i) => t.issue(x, 'substantive', i === 0 ? 'SECRET-UPLOAD-TEXT from the board deck' : `public claim ${i} lacks a date`));
     // The first task's worker read upload-derived text: its run, task and the task's outputs are exposed.
     recordRetrieval({ store: t.store }, { workspaceId: t.a.id, agentRunId: xs[0]!.worker.id, taskId: xs[0]!.task.id, role: 'worker' }, {
-      tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_up', kind: 'artifact' }], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
+      tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_up', kind: 'artifact' }], pieces: [], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
     });
     const [p] = evaluateLessons(t, t.a.id);
     expect(p!.text).not.toMatch(/SECRET|public claim/);

@@ -56,6 +56,75 @@ export interface ArtifactMeta {
   entityId?: string;
 }
 
+/** The labels an artifact row serves (shown in cards, search hits and a flag's chain). */
+export const SERVED_LABELS = ['sourceUrl', 'title', 'flow', 'step', 'note', 'description'] as const satisfies ReadonlyArray<keyof Artifact>;
+
+/** The run and task that write an artifact's labels (a capture's, or a `describe_artifact` call's). */
+export type LabelWriter = { agentRunId?: string | undefined; taskId?: string | undefined };
+
+/** The hash a label write records of the value it wrote (`artifact_label_writes.value_sha256`). */
+export const labelHash = (value: string | number): string => createHash('sha256').update(String(value)).digest('hex');
+
+/** The columns of a capture row that hold the same labels as the artifact row (`SERVED_LABELS`). */
+const CAPTURE_LABELS = [['source_url', 'sourceUrl'], ['title', 'title'], ['flow', 'flow'], ['step', 'step'], ['note', 'note'], ['description', 'description']] as const;
+
+/**
+ * The runs and tasks that wrote what artifact `artifactId`'s row serves now (review signals council rounds 7, 8 and
+ * 11, privacy/F10): the capture that created the row (the first capture), every label write whose value the row still
+ * holds (`artifact_label_writes`: a capture that created or filled the row, `describe_artifact`), and, for rows written
+ * before migration 37, every capture row holding a label the row serves. The export's exclusion judges them
+ * (`itemIsExposedOutput`, the one rule of reads and the export), and a flag keeps them for what its chain served (`keepServedUploadBit`).
+ */
+export function artifactLabelWriters(store: Store, artifactId: string): string[] {
+  const out = new Set<string>();
+  for (const s of artifactLabelSources(store, artifactId)) {
+    if (s.agentRunId !== undefined) out.add(s.agentRunId);
+    if (s.taskId !== undefined) out.add(s.taskId);
+  }
+  return [...out];
+}
+
+/** One record behind the labels an artifact row serves (`artifactLabelSources`): a label write or a capture, by id. */
+export type LabelSource = { kind: 'label_write' | 'capture'; id: string; agentRunId?: string; taskId?: string };
+
+/**
+ * The records behind what artifact `artifactId`'s row serves now (`artifactLabelWriters`' rule, by record): the first
+ * capture, every label write whose value the row still holds, and (rows written before migration 37) every capture
+ * holding a label the row serves. A read lists them as the pieces it served (council round 15, direction A2), so the
+ * label writes it got are judged later, not the row's labels then.
+ */
+export function artifactLabelSources(store: Store, artifactId: string): LabelSource[] {
+  const a = store.artifacts.get(artifactId);
+  if (!a) return [];
+  type Row = { id: string; agent_run_id: string | null; task_id: string | null };
+  const out: LabelSource[] = [];
+  const add = (kind: LabelSource['kind'], w: Row) => {
+    if (out.some((s) => s.id === w.id)) return;
+    out.push({ kind, id: w.id, ...(w.agent_run_id !== null ? { agentRunId: w.agent_run_id } : {}), ...(w.task_id !== null ? { taskId: w.task_id } : {}) });
+  };
+  const captures = store.db
+    .prepare('SELECT id, agent_run_id, task_id, source_url, title, flow, step, note, description FROM artifact_captures WHERE artifact_id = ? ORDER BY captured_at, rowid')
+    .all(artifactId) as Array<Row & Record<(typeof CAPTURE_LABELS)[number][0], string | number | null>>;
+  captures.forEach((c, i) => {
+    if (i === 0 || CAPTURE_LABELS.some(([col, field]) => c[col] !== null && c[col] === a[field])) add('capture', c);
+  });
+  const writes = store.db.prepare('SELECT id, field, value_sha256, agent_run_id, task_id FROM artifact_label_writes WHERE artifact_id = ? ORDER BY rowid').all(artifactId) as Array<
+    Row & { field: (typeof SERVED_LABELS)[number]; value_sha256: string }
+  >;
+  for (const w of writes) {
+    const value = a[w.field];
+    if (value !== undefined && value !== null && labelHash(value) === w.value_sha256) add('label_write', w);
+  }
+  return out;
+}
+
+/** The run and task of label source `id` of `kind` (a label write's or a capture's); `undefined` when it is not stored. */
+export function labelSourceWriters(store: Store, kind: LabelSource['kind'], id: string): string[] | undefined {
+  const table = kind === 'label_write' ? 'artifact_label_writes' : 'artifact_captures';
+  const row = store.db.prepare(`SELECT agent_run_id AS run, task_id AS task FROM ${table} WHERE id = ?`).get(id) as { run: string | null; task: string | null } | undefined;
+  return row ? [row.run, row.task].filter((x): x is string => x !== null) : undefined;
+}
+
 /** Result of one save (KS-1): the artifact, the capture row written, and whether the bytes were new. */
 export type CaptureResult = { artifact: Artifact; captureId: string; created: boolean };
 
@@ -222,16 +291,17 @@ export class ArtifactStore {
         if (meta.description !== undefined) fresh.description = meta.description;
         if (key !== undefined) fresh.urlKey = key;
         artifact = this.store.artifacts.insert(fresh);
+        this.recordLabelWrites(artifact.id, fresh, meta);
       } else if (!privateCapture && artifact.kind !== 'upload' && this.onlyPrivateCaptures(artifact.id)) {
         // Stakeholder personas: the row was written by private research (own stakeholders) alone; the
         // first other capture's metadata replaces it, so what is served comes from served captures only.
-        artifact = this.store.artifacts.update(artifact.id, {
+        artifact = this.writeLabels(artifact.id, {
           kind: meta.kind, title: meta.title, sourceUrl: meta.sourceUrl, urlKey: key, flow: meta.flow, step: meta.step, note: meta.note,
           description: meta.description, capturedAt: new Date().toISOString(),
-        });
+        }, meta);
       } else if (!artifact.description && meta.description && !privateCapture) {
         // A later save fills an empty description but never overwrites one (design §8.1); never from private research.
-        artifact = this.store.artifacts.update(artifact.id, { description: meta.description });
+        artifact = this.writeLabels(artifact.id, { description: meta.description }, meta);
       }
       const captureId = newId('cap');
       knowledgeRepos(this.store).artifactCaptures.insert({
@@ -259,12 +329,37 @@ export class ArtifactStore {
    * KS-1 (`describe_artifact`): sets the artifact's description (redacted and fence-stripped like a
    * saved one). The caller enforces who may describe what. Throws `ArtifactNotFoundError`.
    */
-  setDescription(id: string, description: string): Artifact {
+  setDescription(id: string, description: string, writer: LabelWriter): Artifact {
     const artifact = this.store.artifacts.get(id);
     if (!artifact) throw new ArtifactNotFoundError(id);
     const clean = this.sanitize({ workspaceId: artifact.workspaceId, kind: artifact.kind, mime: artifact.mime, description }).description;
     if (!clean) return artifact;
-    return this.store.artifacts.update(id, { description: clean });
+    return this.store.transaction(() => this.writeLabels(id, { description: clean }, writer));
+  }
+
+  /**
+   * The one writer of an existing artifact row's served labels (review signals council round 8, privacy/F10): updates
+   * the row and records who wrote each label (`recordLabelWrites`). Run inside a transaction.
+   */
+  private writeLabels(id: string, patch: Partial<Artifact>, writer: LabelWriter): Artifact {
+    const artifact = this.store.artifacts.update(id, patch);
+    this.recordLabelWrites(id, patch, writer);
+    return artifact;
+  }
+
+  /**
+   * Records the run and task that wrote each served label of `values` that has a value, with a hash of the value
+   * (never the text; migration 37). The export's exclusion and the read path read it (`itemIsExposedOutput`).
+   */
+  private recordLabelWrites(id: string, values: Partial<Artifact>, writer: LabelWriter): void {
+    const now = new Date().toISOString();
+    const insert = this.store.db.prepare(
+      'INSERT INTO artifact_label_writes (id, artifact_id, field, value_sha256, agent_run_id, task_id, written_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    );
+    for (const field of SERVED_LABELS) {
+      const value = values[field];
+      if (value !== undefined && value !== null) insert.run(newId('alw'), id, field, labelHash(value), writer.agentRunId ?? null, writer.taskId ?? null, now);
+    }
   }
 
   /**

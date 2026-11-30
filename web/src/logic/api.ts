@@ -82,8 +82,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
-const get = <T>(path: string) => request<T>('GET', path);
-const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
+/** Request helpers for logic modules of their own (they import these instead of adding a group here). */
+export const get = <T>(path: string) => request<T>('GET', path);
+export const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
 const ws = (id: string) => `/api/workspaces/${enc(id)}`;
 
 /** URL serving an artifact's bytes with its mime type. */

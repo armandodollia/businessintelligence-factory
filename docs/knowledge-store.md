@@ -163,6 +163,85 @@ The scheduled "What changed" comes from the run's applied fact changes (new, rep
 retracted, confirmed count) plus the screenshot comparison, with text matching only for facts saved
 as `new` (see [research-pipeline.md](research-pipeline.md#scheduler-and-what-changed)).
 
+## Evidence-changed flags
+
+A recommendation, a symptom hypothesis, a segment persona, a competitor or a current flow version is
+flagged "evidence changed" when something it cites changed after it was made, whoever made the change
+(a scheduled run, a manual run or you):
+
+| Cause | When | Action offered |
+|---|---|---|
+| `fact_replaced` | a cited fact version was replaced by a newer one | Re-synthesize |
+| `fact_retracted` | a cited fact was retracted | Re-synthesize |
+| `fact_stale` | a cited fact is current but past its freshness window | Re-check the fact |
+| `fact_screenshot_changed` | a screenshot a cited fact rests on was captured again by "what changed" and looks different | Re-check the fact |
+| `screenshot_changed` | a screenshot the item cites itself was captured again with other bytes, or a re-walk that confirmed a flow took a screenshot of the same step with other bytes | Re-synthesize (a flow: Walk again) |
+
+A flow's re-walk is read from the `save_flow` records that confirmed the version with the same steps,
+from a task that ended verified. Only the records the task made after its last requeue at a worker step
+count: such a requeue runs the step again from the start, so what an earlier attempt recorded is abandoned
+(a requeue during the review resumes the review over what the walk saved, and abandons nothing). An
+experiment arm's records never count (its confirmations are cleared when it ends). When the retry sends
+the abandoned attempt's call again (the same relation to the same version, with the same steps), that
+call is recorded again with the retry's own screenshots, so those are the ones compared. A retry is
+answered by the earlier call only while what that call did is still valid: the version it confirmed is
+still current, or the version it replaced is. Otherwise it is a new save, refused like any other when it
+names a version that is no longer current. A retry that confirms another version (the first one was
+replaced meanwhile) is a new save of that version, and its screenshots are compared with that version's
+steps. A new version only the abandoned attempt saved is withdrawn when the task verifies, never made
+current. A Walk again flag resolves as kept only from such a
+record too. Each record names every step screenshot with its step number (`stepArtifacts`), so a
+screenshot is compared with the re-walk's screenshot of the same step. A record saved before step numbers
+were kept is read in step order, and only when it has as many screenshots as the version. Each step keeps
+its latest checked capture, from both sources: "what changed" compares a page with the schedule's
+previous capture, so after A -> B was flagged (and you said it still holds), a later B -> C is flagged
+again. Every other citer of a screenshot follows the same chain from "what changed": a competitor,
+persona or hypothesis citing it, and a fact citing it (for the recommendation that cites the fact).
+
+Only direct citers are flagged, through at most one finding: a persona's panel reaction to a flagged
+recommendation is not flagged on its own. Stakeholder personas are not flagged. Flow rankings show the
+flag of each flow, and your rulings between flows keep their own "still holds?".
+
+**How flags are made.** One idempotent sweep per business tree derives the flags from the current
+state and records each (item, cited id, cause, cause key) once. The cause key is the lineage's current
+version, the retracting observation, the TTL lapse's outcome, or the "what changed" Decision with the
+new capture, so a later change of the same fact flags the item again. The sweep runs when a task ends,
+after "what changed", after you retract a fact or apply an update, at start-up, and once a week per tree
+on the retro's cron (`lessons.retro.cron`). It closes an open flag whose reason is gone (the item was
+superseded or excluded, or a stale fact was confirmed again) as `obsolete`, and opens it again when the
+reason is back. An item whose task is still at work is left alone. At start-up and weekly, a flag still
+queued on a task that ended while BIF was not running is resolved first, as it would have been when
+the task ended. Each new flag writes the outcome `evidence_changed` (label `stale`, source
+`evidence_flag`) on the item's save decision. `stale` is no lesson label: the item was right when it
+was made.
+
+**The chain.** A flag stores ids and change kinds only, never text: the screenshot captured again, the
+fact that cites it, the item. Pages render each link with the served text of its id, so redaction,
+upload rules and withheld private research apply as everywhere.
+
+**Actions.** "Still holds" closes the flag. It is a feedback event `evidence_flag_dismiss` with your
+reason, and writes the outcome `held_after_evidence_change` (label `confirmed`) on the item. Re-synthesize, Re-check the fact
+and Walk again queue one task (see
+[research-pipeline.md](research-pipeline.md#re-synthesis-of-a-flagged-item)) and record
+`evidence_flag_resynthesize`. They are refused while research runs on that part of the business. A
+re-synthesis or a walk takes all of the item's open flags with that action. A re-check takes one fact,
+with every open re-check flag of that fact, so an item citing several such facts shows one button per
+fact, named after it. A stale fact takes two steps: the re-check, then, if it replaced or retracted the
+fact, a new flag with Re-synthesize.
+
+**Where.** The Review queue lists flagged items above the ratings. Strategy, Findings & Evidence
+(hypotheses), Audience & Personas, Competitors and Flows (the ranking row and the flow header) show an
+"Evidence changed" badge that opens the same panel, "Re-synthesizing" with a link to that task on the
+Research page while it runs, and how it ended with a link to the page that shows what replaced the item.
+An item that replaced a superseded one says "Re-synthesized from" the old one. Flag rows are not exported. The two feedback
+events follow the export's upload rules.
+
+| Route (under `/api/workspaces/:id`) | Does |
+|---|---|
+| `GET …/evidence-flags?status=&itemType=&itemId=` | the node's flags with their chains, each link with a served label |
+| `POST …/evidence-flags/:flagId/dismiss {reason?}` | still holds |
+| `POST …/evidence-flags/:flagId/resynthesize {reason?}` | queues the action's task: 202 with the pipeline and the task, 409 while research runs |
+
 ## Knowledge tracking
 
 When a run saves something citing ids it was shown by a read, those ids are marked used

@@ -27,7 +27,9 @@
     "dist:mac": "npm run build:server && tsx desktop/build.ts --mac",
     "dist:win": "npm run build:server && tsx desktop/build.ts --win",
     "smoke": "tsx scripts/smoke.ts",
-    "feedback:report": "tsx scripts/feedback-report.ts"
+    "feedback:report": "tsx scripts/feedback-report.ts",
+    "devcheck:replay": "tsx scripts/replay-prompt.ts",
+    "devcheck:flips": "tsx scripts/flip-check.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.8",

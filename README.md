@@ -93,7 +93,10 @@ costs more, so it is off until you choose where to use it.
 keeps coming back, BIF proposes a rule for the agents' instructions. Once a week a review of the
 week (the *retro*) proposes further changes, including changes to personas that you keep
 disagreeing with. Nothing changes until you accept it. BIF can also have a different model re-check
-past reviews, and run two versions of a task side by side to compare them.
+past reviews, and run two versions of a task side by side to compare them. Each week it also plants
+a small, known mistake in a copy of past work (a *planted defect*, such as a changed price) and checks
+whether the reviewer catches it. A missed one teaches the reviewer, and nothing planted ever reaches
+your results.
 
 **A picture of you.** BIF keeps a short description of what you care about, learned from your
 actions. You decide every line of it, and it only reaches the agents that plan and present work,
@@ -110,10 +113,10 @@ never the ones that check it.
 | Competitors, Flows | compare competitors and the rankings of their journeys |
 | Audience & Personas, Stakeholders | read the personas; answer the stakeholder questions |
 | Strategy | read recommendations, their priority and the simulated reactions; change the weights |
-| Review queue, Decision log | rate what the agents produced; see every decision and your feedback |
+| Review queue, Decision log | rate what the agents produced, and items whose evidence changed; see every decision and your feedback |
 | Lessons, You | accept or reject what BIF proposes to learn |
 | Usage & prompts, Metrics | see cost, quality trends and the instructions each agent ran with |
-| Schedule, Knowledge, Audits & experiments | repeat research on a schedule; search everything BIF knows; re-check reviews and compare versions |
+| Schedule, Knowledge, Audits & experiments | repeat research on a schedule; search everything BIF knows; re-check reviews, compare versions and see planted defects |
 
 A "Waiting on you" banner appears when an agent needs an approval, a login or an answer.
 
@@ -129,6 +132,8 @@ A "Waiting on you" banner appears when an agent needs an approval, a login or an
 | Persona | a simulated person, built from evidence |
 | Flow | a journey such as signing up or checking out |
 | Retro | the weekly review in which BIF proposes improvements |
+| Planted defect | a known mistake put into a copy of past work, to check whether the reviewer catches it |
+| Evidence changed | a mark on a recommendation, persona, competitor, hypothesis or flow whose cited fact or screenshot changed after it was made |
 
 ## What stays private
 

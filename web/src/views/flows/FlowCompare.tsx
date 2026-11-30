@@ -1,9 +1,9 @@
-import { flowLabel, personaLabel, STAGE_WORDS, stopText, STRENGTH_WORDS } from '../../logic/flows.js';
+import { flowLabel, frictionCounts, frictionText, personaLabel, STAGE_WORDS, stopText, STRENGTH_WORDS } from '../../logic/flows.js';
 import { useFlowCompare } from '../../logic/hooks.js';
 import type { FlowCompareSide, FlowStep } from '../../logic/types.js';
 import { StepCard } from './parts.js';
 
-/** Two flows of one type side by side, step by step, with the personas' simulated verdicts on the pair. */
+/** Two flows of one type side by side, step by step (each with how many steps were not as expected), with the personas' simulated verdicts on the pair. */
 export function FlowCompare({ wsId, a, b, onBack }: { wsId: string; a: string; b: string; onBack: () => void }) {
   const { compare, loading, error } = useFlowCompare(wsId, a, b);
   const back = (
@@ -41,6 +41,7 @@ export function FlowCompare({ wsId, a, b, onBack }: { wsId: string; a: string; b
             {sides.map((s) => (
               <th key={s.flow.id}>
                 {flowLabel(s.subject, s.flow, true)} <span className="small muted">({s.steps.length} steps)</span>
+                <div className="small muted">{frictionText(frictionCounts(s.steps))}</div>
                 {s.partial && (
                   <>
                     {' '}

@@ -425,7 +425,7 @@ describe('the decision queue and the export', () => {
     expect(clean.jsonl).toContain('council_review');
     const memberRun = w.store.agentRuns.list({ taskId: task.id, role: 'reviewer' })[1]!;
     recordRetrieval({ store: w.store }, { workspaceId: w.ws.id, agentRunId: memberRun.id, taskId: task.id, role: 'reviewer' }, {
-      tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_up', kind: 'artifact' }], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
+      tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_up', kind: 'artifact' }], pieces: [], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
     });
     const exposed = exportTrainingDataWithSummary(w.ws.id, w);
     expect(exposed.jsonl).not.toContain('council_review');

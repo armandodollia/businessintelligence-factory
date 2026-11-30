@@ -13,6 +13,7 @@
 import type { BifConfig, EntityKind } from '../config/schema.js';
 import { recordFeedback } from '../feedback/events.js';
 import { outputSaveDecision, recordOutcome } from '../learning/outcomes.js';
+import { abandonedSave } from '../research/decisionsInEffect.js';
 import type { DecisionOutcome } from '../learning/types.js';
 import type { Store } from '../store/db.js';
 import { knowledgeRepos, newId } from '../store/repos.js';
@@ -290,7 +291,8 @@ const OUTPUT_ID = /\b(?:fnd|rec|per|cmp|hyp|flw)_[0-9A-Z]{26}\b/g;
  * transaction and after its outputs got their final status:
  * - not re-submitted in the final round → `superseded` (create / replace: their fact is superseded;
  *   confirm / retract: saved in an earlier round than the final submitted one and the fact is not
- *   cited by id in the deliverable);
+ *   cited by id in the deliverable, or made only by an attempt a requeue abandoned, `abandonedSave`, whatever
+ *   the deliverable cites: council round 15, direction B2);
  * - task unverified / failed → `rejected` (prior facts untouched; a replacing fact stays `candidate`);
  * - task verified → `applied`: confirm sets `last_confirmed_at` and increments `confirm_count`;
  *   replace sets the head `replaced` and the new version `current`; retract sets `retracted`. When
@@ -312,13 +314,14 @@ export function applyObservations(
   const cited = opts.cited ?? new Set(task.result === undefined ? [] : (JSON.stringify(task.result).match(OUTPUT_ID) ?? []));
   const rounds = pending.map((o) => o.taskRound).filter((r): r is number => typeof r === 'number');
   const submitted = task.submittedRound ?? (rounds.length ? Math.max(...rounds) : undefined);
+  const abandoned = abandonedSave(store, task.id);
   const out: FactObservation[] = [];
   for (const o of pending) {
     const fact = store.findings.get(o.findingId);
     const superseded =
       o.kind === 'create' || o.kind === 'replace'
         ? !fact || fact.status === 'superseded'
-        : o.taskRound !== undefined && o.taskRound !== submitted && !cited.has(o.findingId);
+        : abandoned(o) || (o.taskRound !== undefined && o.taskRound !== submitted && !cited.has(o.findingId));
     if (superseded) {
       out.push(repo.update(o.id, { status: 'superseded' }));
     } else if (outcome !== 'verified') {

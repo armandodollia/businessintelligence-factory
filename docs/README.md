@@ -23,6 +23,7 @@ Technical documentation for engineers working on the Business Intelligence Facto
 | [privacy-and-export.md](privacy-and-export.md) | what leaves the machine, the export and upload rules, the local-only server |
 | [data-storage.md](data-storage.md) | files under the data directory and the main database records |
 | [smoke-tests.md](smoke-tests.md) | the real-CLI smoke test: modes, variables, what each checks |
+| [dev-checks.md](dev-checks.md) | developer checks: replaying a reviewer prompt change on settled cases, and flip detection for personas and flow head-to-heads |
 | [desktop-app.md](desktop-app.md) | the packaged app for macOS and Windows: how it is built, what it ships, where its data lives, the setup check |
 | [feedback-bundle.md](feedback-bundle.md) | the feedback file a tester saves: sections, levels, what is removed, the reader |
 | [beta-testers.md](beta-testers.md) | the guide for beta testers (written for people who are not developers) |

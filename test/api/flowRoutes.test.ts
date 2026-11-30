@@ -13,10 +13,11 @@ import { createApp } from '../../src/api/routes.js';
 import { listFeedback } from '../../src/core/feedback/events.js';
 import { activeChecklists, proposeChecklist, proposeFlowType } from '../../src/core/flows/catalog.js';
 import { overridePair } from '../../src/core/flows/feedback.js';
+import { saveFlow } from '../../src/core/flows/flows.js';
 import { flowRepos } from '../../src/core/flows/repos.js';
 import type { ReviewMention } from '../../src/core/flows/types.js';
 import type { Store } from '../../src/core/store/db.js';
-import { flowSetup, T0 } from '../core/flows/flowFixture.js';
+import { flowSetup, STEPS, T0 } from '../core/flows/flowFixture.js';
 
 const opened: Store[] = [];
 afterEach(() => {
@@ -103,6 +104,20 @@ describe('reads', () => {
     expect(ids(all.body.ranked)).toContain(s.globexGoogle.id);
     expect((await s.get(s.f(`/rankings/${s.typeId}?variants=some`))).status).toBe(400);
     expect((await s.get(s.f(`/rankings/${s.typeId}?persona=per_beta_buyer`))).status).toBe(404);
+  });
+
+  it('each ranking row carries its friction counts: steps with an expectation and how many were not as expected (review signals §5.2)', async () => {
+    const s = setup();
+    const filled = saveFlow(s.store, { workspaceId: 'ws_a' }, {
+      subject: { id: s.acme.subjectEntityId }, flowTypeKey: 'sign_up', variant: s.acme.variant, primary: true, name: s.acme.name, goal: s.acme.goal, reachedGoal: true,
+      steps: STEPS.map((st, i) => ({ ...st, expected: 'A short form', ...(i === 0 ? { expectation: 'not_met' as const, mismatch: 'asked_more' as const } : { expectation: 'met' as const }) })),
+    });
+    expect(filled).toMatchObject({ relation: 'confirmed', expectationsAdded: [1, 2] });
+    const res = await s.get(s.f(`/rankings/${s.typeId}`));
+    const byId = (id: string) => res.body.ranked.find((r: { flowId: string }) => r.flowId === id);
+    expect(byId(s.acme.id).friction).toEqual({ recorded: 2, notMet: 1, partly: 0, steps: 2 });
+    expect(byId(s.globex.id).friction).toEqual({ recorded: 0, notMet: 0, partly: 0, steps: 2 });
+    expect(JSON.stringify(res.body)).not.toContain('A short form');
   });
 
   it('a subject with no flagged primary still ranks; every read says which variant is primary by the same rule (F2)', async () => {

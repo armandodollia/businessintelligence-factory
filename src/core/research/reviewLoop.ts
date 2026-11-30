@@ -10,7 +10,9 @@ import { policyDenialsSection } from '../policy/policyEvents.js'; // WP-D
 import type { Finding, Persona, Role, Task, TaskType } from '../types.js';
 import { sameTree } from '../workspace/tree.js';
 import { recordHarnessDecision, runAgent, throwIfAborted, type AgentKind, type ResearchDeps } from './deps.js';
+import { reviewRunAccess } from './reviewAccess.js';
 import { allOutputs, applyTaskStatus, currentOutputIds, taskOutputs } from './outputs.js';
+import { reapplyHeldSaves } from './resaves.js'; // review signals council round 15: a resumed review's saves
 import { recordTaskEndOutcomes, taskLastReviewDecision } from '../learning/outcomes.js';
 import { maxReasserts, recordReviewRound, recordRevisionResponses, reviewerDisputeSection, workerDisputeSection } from '../learning/reviewIssues.js';
 import { workerSystemPrompt, reviewerSystemPrompt } from './systemPrompts.js';
@@ -21,13 +23,14 @@ import type { ReviewSlice } from '../knowledge/readCommon.js'; // KS-4
 import { briefingBudget, fitBriefing, promptReadsOf, synthesisBriefing, taskRecheckFactIds, workerBriefing, type BriefLine, type Briefing } from '../knowledge/briefing.js'; // KS-5
 import type { PromptRead } from '../knowledge/promptReads.js'; // KS-5
 import { servedLine } from '../knowledge/texts.js'; // KS-5
-import { itemIsUploadDerived } from '../knowledge/provenance.js'; // flow records
+import { entityNamePiece, expectedPiece, itemIsUploadDerived, piecesUploadDerived, type ServedPiece } from '../knowledge/provenance.js'; // flow records
 import { experimentWorkerPrompt, isExperimentTask } from '../learning/runTags.js'; // learning loop WP-F
 import { retireExperimentOutputs } from './outputs.js'; // learning loop WP-F
 // Flow records: the reviewer sees a task's flows (steps, check answers) and review mentions.
 import { activeChecklists, FlowCatalogError } from '../flows/catalog.js';
 import { flowChecks } from '../flows/checks.js';
 import { flowSteps } from '../flows/flows.js';
+import { mismatchLabel } from '../flows/friction.js';
 import { flowRepos } from '../flows/repos.js';
 import type { Flow, FlowCheck, FlowStep, ReviewMention } from '../flows/types.js';
 import type { Store } from '../store/db.js';
@@ -37,6 +40,9 @@ import { councilStep } from '../council/round.js';
 import { councilFor } from '../council/settings.js';
 import { councilRounds } from '../council/store.js';
 import type { MergedIssue } from '../council/merge.js';
+// Planted-defect audits (design 2026-11-26-review-signals-design.md §3.3): a plant run reads the planted field.
+import { overlayDeliverable, overlayFinding, overlayPersona, overlayRecommendation, overlaySteps } from '../learning/plants/overlay.js';
+import type { OutputOverlay } from '../learning/plants/types.js';
 
 /** Issue description used when a reviewer run produced no valid `submit_review`. */
 export const MALFORMED_REVIEW_ISSUE = 'reviewer produced no valid review';
@@ -83,28 +89,39 @@ export type ReviewContext = {
  * the mentions' stored copies included). For a `competitor_stakeholders` task also the public layers it
  * saved for the former colleagues it follows (stakeholder positions), with their evidence. Nothing else
  * of the workspace is included.
+ *
+ * Planted-defect audits: with an `overlay` (a plant run) the planted item's field is read as planted, in
+ * the loaded rows and in the deliverable, so the reviewer reads one consistent output. Nothing is written.
  */
-export function reviewContext(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<ResearchDeps, 'config'>>, task: Task, role: Role = 'reviewer'): ReviewContext {
+export function reviewContext(
+  deps: Pick<ResearchDeps, 'store'> & Partial<Pick<ResearchDeps, 'config'>>,
+  task: Task,
+  role: Role = 'reviewer',
+  overlay?: OutputOverlay,
+): ReviewContext {
   const { store } = deps;
   const outputs = taskOutputs(store, task);
   const current = currentOutputIds(store, task, outputs);
-  const findings = outputs.findings.filter((f) => current.has(f.id));
-  const recs = outputs.recommendations.filter((r) => current.has(r.id));
-  const personas = outputs.personas.filter((p) => current.has(p.id));
+  // The evidence context (which findings are cited, which artifact ids are offered) comes from the stored
+  // rows; a plant's overlay changes only what the rows say when they are rendered (§3.3: a `wrong_citation`
+  // plant must not change the evidence the prompt offers).
+  const storedFindings = outputs.findings.filter((f) => current.has(f.id));
+  const storedRecs = outputs.recommendations.filter((r) => current.has(r.id));
+  const storedPersonas = outputs.personas.filter((p) => current.has(p.id));
   const competitors = outputs.competitors.filter((c) => current.has(c.id));
   const hypotheses = outputs.hypotheses.filter((h) => current.has(h.id));
   const flows = outputs.flows.filter((f) => current.has(f.id));
   const mentions = taskMentions(store, task);
   const ids = new Set<string>();
-  for (const f of findings) for (const a of f.evidence) ids.add(a);
-  const own = new Set(findings.map((f) => f.id));
-  const cited: Finding[] = [];
-  for (const r of recs) {
+  for (const f of storedFindings) for (const a of f.evidence) ids.add(a);
+  const own = new Set(storedFindings.map((f) => f.id));
+  const storedCited: Finding[] = [];
+  for (const r of storedRecs) {
     for (const fid of r.findingIds) {
-      if (own.has(fid) || cited.some((c) => c.id === fid)) continue;
+      if (own.has(fid) || storedCited.some((c) => c.id === fid)) continue;
       const f = store.findings.get(fid);
       // Recommendations may cite findings of any node of the same business tree.
-      if (f && sameTree(store, task.workspaceId, f.workspaceId)) cited.push(f);
+      if (f && sameTree(store, task.workspaceId, f.workspaceId)) storedCited.push(f);
     }
   }
   // Hypotheses cite findings (any node of the tree) and/or artifacts.
@@ -112,15 +129,15 @@ export function reviewContext(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<R
     for (const e of h.evidence) {
       const f = store.findings.get(e);
       if (!f) ids.add(e);
-      else if (sameTree(store, task.workspaceId, f.workspaceId) && !own.has(f.id) && !cited.some((c) => c.id === f.id)) cited.push(f);
+      else if (sameTree(store, task.workspaceId, f.workspaceId) && !own.has(f.id) && !storedCited.some((c) => c.id === f.id)) storedCited.push(f);
     }
   }
-  for (const f of cited) for (const a of f.evidence) ids.add(a);
-  for (const p of personas) for (const field of Object.values(p.profile)) for (const a of field.evidence) ids.add(a);
+  for (const f of storedCited) for (const a of f.evidence) ids.add(a);
+  for (const p of storedPersonas) for (const field of Object.values(p.profile)) for (const a of field.evidence) ids.add(a);
   for (const c of competitors) for (const a of c.evidence) ids.add(a);
   // Flow records: each flow's step screenshots; each review mention's stored copy.
-  const stepsOf = new Map(flows.map((f) => [f.id, flowSteps(store, f.id)]));
-  for (const steps of stepsOf.values()) for (const s of steps) if (s.artifactId) ids.add(s.artifactId);
+  const storedSteps = new Map(flows.map((f) => [f.id, flowSteps(store, f.id)]));
+  for (const steps of storedSteps.values()) for (const s of steps) if (s.artifactId) ids.add(s.artifactId);
   for (const m of mentions) ids.add(m.artifactId);
   // Stakeholder positions (design §7.1): the public layers this task saved for former colleagues it
   // follows. The persona is not the task's output (its profile and status are not the task's to
@@ -128,6 +145,12 @@ export function reviewContext(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<R
   const followed = followedColleagues(store, task);
   for (const p of followed) for (const a of layerEvidence(p, task.id)) ids.add(a);
   if (task.result !== undefined) for (const m of JSON.stringify(task.result).matchAll(ARTIFACT_ID)) ids.add(m[0]);
+  // What the rows say, as the reviewer reads them: with a plant's overlay applied.
+  const findings = storedFindings.map((f) => overlayFinding(overlay, f));
+  const recs = storedRecs.map((r) => overlayRecommendation(overlay, r));
+  const personas = storedPersonas.map((p) => overlayPersona(overlay, p));
+  const cited = storedCited.map((f) => overlayFinding(overlay, f));
+  const stepsOf = new Map([...storedSteps].map(([id, steps]) => [id, overlaySteps(overlay, id, steps)]));
 
   // --- KS-5: the outputs are a briefing: every text redacted, then cut, then fenced; fitted to the role's
   // briefing budget (left-out ids are named: the reviewer may `expand` them, they are in its slice). ---
@@ -193,13 +216,18 @@ export function reviewContext(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<R
       ...(stepsOf.get(f.id) ?? []).flatMap((s) => (s.artifactId ? [{ id: s.artifactId, kind: 'artifact' }] : [])),
       ...cited.map((id) => ({ id, kind: 'review_mention' })),
     ];
-    return { text: flowReviewText(store, ws, f, stepsOf.get(f.id) ?? []), refs, upload: refs.some((r) => itemIsUploadDerived(store, r.id)) };
+    const shown = flowReviewText(store, ws, f, stepsOf.get(f.id) ?? []);
+    // The subject's name is a piece of its own (council round 17): judged by what attests it, not by the flow's records.
+    return { text: shown.text, refs, upload: refs.some((r) => itemIsUploadDerived(store, r.id)) || piecesUploadDerived(store, shown.pieces), pieces: shown.pieces };
   }));
-  add('Review mentions saved by this task', mentions.map((m) => ({
-    text: mentionReviewText(store, ws, m),
-    refs: [{ id: m.id, kind: 'review_mention' }, { id: m.artifactId, kind: 'artifact' }],
-    upload: itemIsUploadDerived(store, m.id),
-  })));
+  add('Review mentions saved by this task', mentions.map((m) => {
+    const shown = mentionReviewText(store, ws, m);
+    return {
+      text: shown.text,
+      refs: [{ id: m.id, kind: 'review_mention' }, { id: m.artifactId, kind: 'artifact' }],
+      upload: itemIsUploadDerived(store, m.id) || piecesUploadDerived(store, shown.pieces), pieces: shown.pieces,
+    };
+  }));
   const sections: string[] = [];
   let outputsRead: PromptRead | undefined;
   if (lines.length) {
@@ -266,12 +294,26 @@ function checkText(c: FlowCheck, line: (s: string, n: number) => string): string
 }
 
 /**
- * One flow for the reviewer: header, steps in order, notable, the answers of its active checklists
- * and what is unanswered ("checklists unavailable" when the catalog cannot give them).
+ * A step's expectation for the reviewer (review signals design §5.2): what was expected, then `met`, or
+ * `partly` / `not met` with the mismatch; "expected: not recorded" for a step saved without one in a
+ * flow where other steps have one (a flow with none says so once, `flowReviewText`).
  */
-function flowReviewText(store: Store, ws: string, f: Flow, steps: FlowStep[]): string {
+function expectationParts(s: FlowStep, line: (s: string, n: number) => string, anyRecorded: boolean): string[] {
+  if (s.expectation === undefined) return anyRecorded ? ['expected: not recorded'] : [];
+  const held = s.expectation === 'met' ? 'met' : `${s.expectation === 'partly' ? 'partly' : 'not met'} (${mismatchLabel(s.mismatch ?? 'other')})`;
+  return [`expected: ${line(s.expected ?? '', STEP_TEXT)}`, held];
+}
+
+/**
+ * One flow for the reviewer: header, steps in order, notable, the answers of its active checklists
+ * and what is unanswered ("checklists unavailable" when the catalog cannot give them). With the pieces it renders
+ * (council round 16): the subject's name and each expected text shown.
+ */
+function flowReviewText(store: Store, ws: string, f: Flow, steps: FlowStep[]): { text: string; pieces: ServedPiece[] } {
   const line = (text: string, n: number) => servedLine(store, ws, text, n);
   const subject = knowledgeRepos(store).entities.get(f.subjectEntityId);
+  const pieces: ServedPiece[] = subject ? [entityNamePiece(store, subject.id, subject.name)] : [];
+  for (const s of steps) if (s.expectation !== undefined && s.expected) pieces.push(expectedPiece(f.id, s.seq));
   const type = flowRepos(store).flowTypes.get(f.flowTypeId);
   const out = [
     `- [${f.id}] ${line(subject?.name ?? f.subjectEntityId, 200)}: ${line(type?.name ?? f.flowTypeId, 200)}, variant "${line(f.variant, 200)}"` +
@@ -279,8 +321,11 @@ function flowReviewText(store: Store, ws: string, f: Flow, steps: FlowStep[]): s
     `  goal: ${line(f.goal, 400)}; ${f.reachedGoal ? 'reached' : `not reached (stopped: ${f.stopReason ?? 'unknown'})`}` +
       `${f.entryUrl ? `; entry: ${line(f.entryUrl, 300)}` : ''}`,
   ];
+  const anyRecorded = steps.some((s) => s.expectation !== undefined);
+  if (!anyRecorded && steps.length) out.push('  expectations: not recorded');
   for (const s of steps) {
     const parts = [`did: ${line(s.action, STEP_TEXT)}`];
+    parts.push(...expectationParts(s, line, anyRecorded));
     if (s.observation) parts.push(`saw: ${line(s.observation, STEP_TEXT)}`);
     if (s.asked.length) parts.push(`asked: ${s.asked.map((a) => line(a, 100)).join(', ')}`);
     if (s.error) parts.push(`error: ${line(s.error, STEP_TEXT)}`);
@@ -296,7 +341,7 @@ function flowReviewText(store: Store, ws: string, f: Flow, steps: FlowStep[]): s
     // A broken catalog must not break the whole review step: the flow is still shown.
     if (!(e instanceof FlowCatalogError)) throw e;
     out.push('  check answers: checklists unavailable');
-    return out.join('\n');
+    return { text: out.join('\n'), pieces };
   }
   const { general, specific } = lists;
   const rows = flowChecks(store, f.id);
@@ -311,20 +356,20 @@ function flowReviewText(store: Store, ws: string, f: Flow, steps: FlowStep[]): s
   }
   out.push(answered.length ? '  check answers:' : '  check answers: none', ...answered);
   if (missing.length) out.push(`  not answered by the walkthrough: ${missing.join(', ')}`);
-  return out.join('\n');
+  return { text: out.join('\n'), pieces };
 }
 
-/** One review mention for the reviewer: polarity, quote, source and attribution. */
-function mentionReviewText(store: Store, ws: string, m: ReviewMention): string {
+/** One review mention for the reviewer: polarity, quote, source and attribution; with its subject's name as a piece. */
+function mentionReviewText(store: Store, ws: string, m: ReviewMention): { text: string; pieces: ServedPiece[] } {
   const line = (text: string, n: number) => servedLine(store, ws, text, n);
   const subject = knowledgeRepos(store).entities.get(m.subjectEntityId);
   const type = m.flowTypeId ? flowRepos(store).flowTypes.get(m.flowTypeId) : undefined;
   const attribution = type ? `flow type ${type.key}${m.checkKey ? `, check ${m.checkKey}` : ''}, confidence ${m.attributionConfidence}` : 'subject only';
-  return (
+  const text =
     `- [${m.id}] ${line(subject?.name ?? m.subjectEntityId, 200)}: [${m.polarity}] "${line(m.quote, OUTPUT_TEXT)}" ` +
     `(${m.sourceType}${m.publishedAt ? `, ${m.publishedAt.slice(0, 10)}` : ', undated'}${m.rating !== undefined ? `, rating ${m.rating}` : ''}; ` +
-    `${attribution}; stored copy ${m.artifactId}${m.sourceUrl ? `, ${line(m.sourceUrl, 300)}` : ''})`
-  );
+    `${attribution}; stored copy ${m.artifactId}${m.sourceUrl ? `, ${line(m.sourceUrl, 300)}` : ''})`;
+  return { text, pieces: subject ? [entityNamePiece(store, subject.id, subject.name)] : [] };
 }
 
 /** Evidence artifact ids of a task (see `reviewContext`). */
@@ -657,6 +702,8 @@ async function workerStep(
  * Learning loop WP-F: reviewer audits use exactly this, so an auditor sees what the reviewer saw.
  * Review council: a member is started with exactly this too; `earlierIssues` is its prompt section on
  * the issues of earlier rounds (`council/round.ts`), placed after the disputes. Empty for everyone else.
+ * Planted-defect audits: a plant run is started with exactly this and its `overlay` (the planted field in
+ * the outputs and the deliverable); nothing in it says a plant is there.
  */
 export function reviewerRunInput(
   deps: Pick<ResearchDeps, 'store' | 'config'>,
@@ -664,17 +711,18 @@ export function reviewerRunInput(
   round: number,
   lessons: { lessonsOff?: boolean } = {},
   earlierIssues = '',
+  overlay?: OutputOverlay,
 ): { systemPrompt: string; promptVersion: string; prompt: string; promptReads: PromptRead[] } {
   const { store, config } = deps;
   const system = reviewerSystemPrompt(config, calibrationScope(store, config, task.workspaceId, { taskId: task.id, ...lessons }), task.type);
-  const context = reviewContext(deps, task);
+  const context = reviewContext(deps, task, 'reviewer', overlay);
   // Knowledge store KS-2/KS-4: the prior claims and quotes in the reviewer's prompt are a read (design
   // §12), logged on the reviewer run before it starts (a crash mid-run cannot lose the row).
   const k = context.knowledge;
   const promptReads: PromptRead[] = [
     ...(k
       ? [{
-          query: `review context: task ${task.id} round ${round}`, scope: 'tree', results: k.results,
+          query: `review context: task ${task.id} round ${round}`, scope: 'tree', results: k.results, pieces: [], // claims and quotes: the facts' own text
           tokensReturned: k.tokens, truncated: k.truncated, uploadDerived: k.uploadDerived,
         }]
       : []),
@@ -684,7 +732,7 @@ export function reviewerRunInput(
     systemPrompt: system,
     promptVersion: promptVersion(system),
     prompt: reviewPrompt(
-      task, context.evidence, context.outputs,
+      overlay ? { ...task, result: overlayDeliverable(overlay, task.result) } : task, context.evidence, context.outputs,
       [reviewerDisputeSection(store, task, round, maxReasserts(config)), earlierIssues].filter(Boolean).join('\n\n'),
     ),
     promptReads,
@@ -704,7 +752,7 @@ async function reviewStep(
   const res = await runAgent(deps, {
     kind: 'review', role: 'reviewer', workspaceId: task.workspaceId, task, round, attempt: 1,
     prompt: input.prompt, systemPrompt: input.systemPrompt,
-    model, needsBrowser: false, promptVersion: input.promptVersion,
+    model, ...reviewRunAccess(task), promptVersion: input.promptVersion,
     ...(input.promptReads.length ? { promptReads: input.promptReads } : {}),
   });
   const version = input.promptVersion;
@@ -778,6 +826,8 @@ export async function runTaskWithReview(task: Task, deps: ResearchDeps): Promise
   let round = Math.max(1, current.round);
   // Tasks created before migration 7 have no step: a deliverable means it awaits review.
   let step: NonNullable<Task['step']> = current.step ?? (current.result === undefined ? 'work' : 'review');
+  // A review resumed after a requeue reads the worker's persona and competitor saves again (council round 15, F22).
+  if (step === 'review') reapplyHeldSaves(store, id);
   try {
     for (;;) {
       if (step === 'work' || step === 'revise') {

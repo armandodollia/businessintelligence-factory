@@ -22,12 +22,14 @@
 import type { Store } from '../store/db.js';
 import { knowledgeRepos } from '../store/repos.js';
 import type { Entity, Finding, RetrievalResultRef, TextChunk } from '../types.js';
+// Planted-defect audits: a plant run reads the planted item's own text as planted (`env.overlay`), here too.
+import { overlayText } from '../learning/plants/overlay.js';
 import { fenceEvidence, stripFences } from './trust.js';
 import { cursorKey } from './budget.js';
 import { assemblePage, boundedText, type AssembledPage } from './paging.js';
 import { getEntity } from './entities.js';
 import { factFreshness, isFactUsable } from './facts.js';
-import { entityIsUploadOnly, itemIsUploadDerived } from './provenance.js';
+import { artifactLabelPieces, entityIsUploadOnly, entityNamePiece, itemIsUploadDerived, servedIsUploadDerived, type ServedPiece } from './provenance.js';
 import {
   ageDays, artifactVisibleSql, entityVisibleIn, factVisibleSql, ReadInputError, recordVisibleSql, usableOnly, visParams,
   type ReadEnv, type ReadOutput,
@@ -71,7 +73,7 @@ export type SearchHit = {
 };
 
 /** Internal hit: the line plus what the log and ranking need. */
-type Ranked = { hit: SearchHit; refs: RetrievalResultRef[]; upload: boolean; score: number; rank: number; tie: number[]; key?: string };
+type Ranked = { hit: SearchHit; refs: RetrievalResultRef[]; upload: boolean; score: number; rank: number; tie: number[]; key?: string; pieces?: ServedPiece[] };
 
 export const DEFAULT_LIMIT = 10;
 export const MAX_LIMIT = 50;
@@ -139,11 +141,11 @@ function bestRank(c: Ctx, kind: 'fact' | 'artifact', id: string, home: string): 
   return ranks.length ? Math.min(...ranks) : scopeRank(c.view, home);
 }
 
-type EntityLabel = { label?: { id: string; name: string }; refs: RetrievalResultRef[]; upload: boolean };
+type EntityLabel = { label?: { id: string; name: string }; refs: RetrievalResultRef[]; upload: boolean; pieces: ServedPiece[] };
 
 /** `entityLabel`, once per entity per search call (KS-8: measured at 10 000 chunks / 1 000 facts). */
 function cachedEntityLabel(c: Ctx, id: string | undefined): EntityLabel {
-  if (!id) return { refs: [], upload: false };
+  if (!id) return { refs: [], upload: false, pieces: [] };
   let l = c.labels.get(id);
   if (!l) c.labels.set(id, (l = entityLabel(c.env.store, c.env.scope, id)));
   return l;
@@ -151,16 +153,17 @@ function cachedEntityLabel(c: Ctx, id: string | undefined): EntityLabel {
 
 /** Entity reference shown on a hit (survivor name), with its refs and upload status. */
 function entityLabel(store: Store, scope: KnowledgeScope, id: string | undefined): EntityLabel {
-  if (!id) return { refs: [], upload: false };
+  if (!id) return { refs: [], upload: false, pieces: [] };
   try {
     const e = getEntity(store, scope, id);
     return {
       label: { id: e.id, name: servedLine(store, scope.workspaceId, e.name, 120) },
       refs: [{ id: e.id, kind: 'entity' }],
       upload: entityIsUploadOnly(store, e.id),
+      pieces: [entityNamePiece(store, e.id, e.name)],
     };
   } catch {
-    return { refs: [], upload: false };
+    return { refs: [], upload: false, pieces: [] };
   }
 }
 
@@ -186,7 +189,7 @@ function factHit(c: Ctx, f: Finding, score: number): Ranked {
   if (upload) flags.push('upload');
   const hit: SearchHit = {
     kind: 'fact', id: f.id,
-    title: servedLine(store, c.env.scope.workspaceId, f.claim, TITLE_MAX),
+    title: servedLine(store, c.env.scope.workspaceId, overlayText(c.env.overlay, f.id, 'claim', f.claim), TITLE_MAX),
   };
   if (ent.label) hit.entity = ent.label;
   const src = sourceOf(c, f.workspaceId);
@@ -196,6 +199,7 @@ function factHit(c: Ctx, f: Finding, score: number): Ranked {
   return {
     hit, upload, score,
     refs: [{ id: f.id, kind: 'fact' }, ...ent.refs],
+    ...(ent.label ? { pieces: ent.pieces } : {}),
     rank: bestRank(c, 'fact', f.id, f.workspaceId),
     tie: [fresh.stale ? 1 : 0, usable ? 0 : 1],
   };
@@ -274,7 +278,7 @@ function searchPassages(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
     const chunk = repo.get(r.id) as TextChunk;
     const art = store.artifacts.get(r.shown)!;
     const canonical = store.artifacts.get(chunk.artifactId);
-    const upload = chunk.uploadDerived === true || art.uploadDerived === true || canonical?.uploadDerived === true;
+    const upload = chunk.uploadDerived === true || servedIsUploadDerived(store, art.id) || (!!canonical && servedIsUploadDerived(store, canonical.id));
     const hit: SearchHit = {
       kind: 'passage', id: chunk.id, artifact_id: art.id,
       snippet: chunkSnippet(store, c.env.scope.workspaceId, art.id, chunk, terms),
@@ -321,7 +325,7 @@ function searchArtifacts(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
   return rows.map((r) => {
     const a = store.artifacts.get(r.id)!;
     const ws = c.env.scope.workspaceId;
-    const upload = a.uploadDerived === true;
+    const upload = servedIsUploadDerived(store, a.id); // its labels judged by who wrote them (council round 14, direction A)
     const label = a.title ?? a.sourceUrl ?? `${a.kind} ${a.mime}`;
     const hit: SearchHit = { kind: 'artifact', id: a.id, title: servedLine(store, ws, stripFences(label), 120) };
     if (a.description) hit.snippet = chunkFreeSnippet(store, ws, a.id, a.description);
@@ -332,7 +336,9 @@ function searchArtifacts(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
     if (age !== undefined) hit.age_days = age;
     const t = texts.get(a.id);
     const key = t?.contentSha256 ? `t:${t.contentSha256}` : `b:${a.sha256}`;
-    return { hit, refs: [{ id: a.id, kind: 'artifact' }], upload, score: Number(r.score), rank: bestRank(c, 'artifact', a.id, a.workspaceId), tie: [], key: `${key}|b:${a.sha256}` };
+    // The title (or address) and the caption are the row's labels.
+    const pieces = a.title !== undefined || a.sourceUrl !== undefined || a.description ? artifactLabelPieces(store, a.id) : [];
+    return { hit, refs: [{ id: a.id, kind: 'artifact' }], upload, score: Number(r.score), rank: bestRank(c, 'artifact', a.id, a.workspaceId), tie: [], key: `${key}|b:${a.sha256}`, pieces };
   });
 }
 
@@ -381,7 +387,8 @@ function searchEntities(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
     if (upload) hit.flags = ['upload'];
     const refs: RetrievalResultRef[] = [{ id: survivor.id, kind: 'entity' }];
     if (matched.id !== survivor.id) refs.push({ id: matched.id, kind: 'entity' });
-    bySurvivor.set(survivor.id, { hit, refs, upload, score: Number(r.score), rank: scopeRank(c.view, survivor.workspaceId), tie: [] });
+    const pieces = [entityNamePiece(store, survivor.id, survivor.name), ...(viaAlias ? [entityNamePiece(store, matched.id, matched.name)] : [])];
+    bySurvivor.set(survivor.id, { hit, refs, upload, score: Number(r.score), rank: scopeRank(c.view, survivor.workspaceId), tie: [], pieces });
   }
   return [...bySurvivor.values()];
 }
@@ -444,7 +451,7 @@ function searchRecords(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
         hit.title = `review mention (${r.pol}, ${r.st})`;
         hit.snippet = fenceEvidence(r.art, servedLine(store, ws, r.title ?? '', SNIPPET_MAX_CHARS));
         refs.push({ id: r.art, kind: 'artifact' });
-      } else hit.title = servedLine(store, ws, r.title ?? '', TITLE_MAX);
+      } else hit.title = servedLine(store, ws, overlayText(c.env.overlay, r.id, t.title, r.title ?? ''), TITLE_MAX);
       const src = sourceOf(c, r.ws);
       if (src) hit.source = src;
       if (upload) hit.flags = ['upload'];
@@ -517,7 +524,7 @@ export function runSearch(env: ReadEnv, view: KnowledgeScope, input: SearchInput
     key: cursorKey(cursorParts), cursor: input.cursor, budget, itemsKey: 'hits', header, headerRefs: [], headerUpload: false,
     notes: env.pageNotes, firstNotes, relaxed,
     // A hit is one item of the store; `expand` of its id returns it whole.
-    items: hits.map((h) => ({ value: h.hit, refs: h.refs, upload: h.upload, recover: () => ({ kind: 'expand_id', tool: 'expand', input: { id: h.hit.id } }) })),
+    items: hits.map((h) => ({ value: h.hit, refs: h.refs, upload: h.upload, pieces: h.pieces, recover: () => ({ kind: 'expand_id', tool: 'expand', input: { id: h.hit.id } }) })),
   });
   // KS-7 (user decision 14, design §3) as ruled after the paging rework: a node-scoped search with
   // matches elsewhere in the business says how many, on page 1 ALWAYS — the page is measured with the
@@ -526,7 +533,7 @@ export function runSearch(env: ReadEnv, view: KnowledgeScope, input: SearchInput
   const elsewhere = mode === 'node' && !input.cursor ? elsewhereNote(c, kinds, terms, relaxed ? 'OR' : 'AND') : undefined;
   const page = pageWith(elsewhere ? [...notes, elsewhere] : notes);
   return {
-    data: page.data, results: page.results, uploadDerived: page.uploadDerived, truncated: page.truncated, relaxed,
+    data: page.data, results: page.results, pieces: page.pieces, uploadDerived: page.uploadDerived, truncated: page.truncated, relaxed,
     query: input.query ?? '', scopeLabel: input.narrowed ? `node:${input.narrowed}` : mode,
   };
 }

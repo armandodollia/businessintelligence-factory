@@ -11,6 +11,7 @@
  * of them is upload-derived (design §12). `factIds` is the fact part of the reviewer slice (KS-4).
  */
 import type { BifConfig } from '../config/schema.js';
+import { abandonedSave } from '../research/decisionsInEffect.js';
 import type { Store } from '../store/db.js';
 import { knowledgeRepos } from '../store/repos.js';
 import type { FactObservation, Finding, RetrievalResultRef, Task } from '../types.js';
@@ -36,11 +37,16 @@ export type ReviewFactContext = {
 
 const OUTPUT_ID = /\b(?:fnd|rec|per|cmp|hyp|flw)_[0-9A-Z]{26}\b/g;
 
-/** The task's confirm / retract observations still in play: pending, from the latest round or cited by the deliverable. */
+/**
+ * The task's confirm / retract observations still in play: pending, not made only by an attempt a requeue abandoned
+ * (`abandonedSave`, council round 15, direction B2: `applyObservations` supersedes it), from the latest round or cited by
+ * the deliverable.
+ */
 export function liveObservations(store: Store, task: Pick<Task, 'id' | 'workspaceId' | 'round' | 'submittedRound' | 'result'>): FactObservation[] {
+  const abandoned = abandonedSave(store, task.id);
   const all = knowledgeRepos(store)
     .factObservations.list({ taskId: task.id, status: 'pending' })
-    .filter((o) => o.workspaceId === task.workspaceId && (o.kind === 'confirm' || o.kind === 'retract'));
+    .filter((o) => o.workspaceId === task.workspaceId && (o.kind === 'confirm' || o.kind === 'retract') && !abandoned(o));
   const rounds = all.map((o) => o.taskRound).filter((r): r is number => typeof r === 'number');
   const latest = task.submittedRound ?? (rounds.length ? Math.max(...rounds) : task.round);
   const cited = new Set(task.result === undefined ? [] : (JSON.stringify(task.result).match(OUTPUT_ID) ?? []));

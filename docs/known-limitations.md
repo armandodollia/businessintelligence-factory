@@ -36,7 +36,15 @@
 - **A council round that failed because a member was unavailable is not a review.** Re-running the
   task from its escalation redoes the work; it does not only review the existing result again (see
   [council.md](council.md#when-a-member-is-unavailable)).
-- **"What changed" only compares screenshots that findings or confirmations cite.**
+- **"What changed" only compares screenshots that findings, confirmations and flow steps cite.**
+- **Step expectations are written by the worker** that walks the flow, before it acts, and BIF does
+  not check that it wrote them in that order (see [flows.md](flows.md#expected-vs-seen)).
+- **Evidence-changed flags cover direct citers only**: an item that cites a flagged item (a persona's
+  reaction to a flagged recommendation, say) is not flagged on its own (see
+  [knowledge-store.md](knowledge-store.md#evidence-changed-flags)).
+- **A plant run's prompt file holds the planted defect** until retention removes the run's files. The
+  run is tagged and left out of the export, the event stream and the decision lists, but the file is
+  on disk like any other run's (see [learning.md](learning.md#planted-defect-audits)).
 - **User, scheduler and calibration decisions** are stored as orchestrator decisions with
   `payload.actor` telling them apart. User decisions (weight changes, prompt patch approvals and
   calibration reverts) record your `user.id` as the run id. Approvals and reverts also record the
@@ -51,3 +59,10 @@
 
 Review-gate history and open items per section:
 [superpowers/verify-log.md](superpowers/verify-log.md).
+- **The export leaves out upload text only where BIF recorded the read.** An item counts as
+  upload-derived when a run that wrote it was recorded reading upload text (its prompt reads and the
+  pieces it was served). A path that reaches upload text without a recorded read lets the item into
+  the default export. The development council kept finding such paths late (each one found is fixed and
+  tested), so treat the export as best effort and check a bundle before you share it outside. Known
+  gap: flow types and checklist questions have no upload provenance, so a definition written by a run
+  that read an upload is not flagged (see [feedback-bundle.md](feedback-bundle.md#what-no-bundle-holds)).

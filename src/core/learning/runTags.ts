@@ -34,7 +34,7 @@ export const NORMAL_TASK_SQL = (alias = 'tasks') => `(${alias}.experiment_id IS 
 export function tagRun(
   store: Pick<Store, 'db'>,
   agentRunId: string,
-  tags: { auditId?: string; lessonsOff?: boolean; councilRoundId?: string; councilMember?: string },
+  tags: { auditId?: string; lessonsOff?: boolean; councilRoundId?: string; councilMember?: string; internal?: boolean },
 ): void {
   const sets: string[] = [];
   const params: Array<string | number> = [];
@@ -54,6 +54,7 @@ export function tagRun(
     sets.push('lessons_off = ?');
     params.push(tags.lessonsOff ? 1 : 0);
   }
+  if (tags.internal) sets.push('internal = 1');
   if (!sets.length) return;
   store.db.prepare(`UPDATE agent_runs SET ${sets.join(', ')} WHERE id = ?`).run(...params, agentRunId);
 }
@@ -70,6 +71,15 @@ export function runTags(store: Pick<Store, 'db'>, agentRunId: string): RunTags |
     ...(r.u !== null ? { auditId: r.u } : {}),
     lessonsOff: Number(r.l) === 1,
   };
+}
+
+/**
+ * Whether the run's prompt holds internal stakeholder text (migration 35, tagged before it starts): every
+ * Decision of it is internal (the training export's `internal` rule).
+ */
+export function isInternalRun(store: Pick<Store, 'db'>, agentRunId: string): boolean {
+  const r = store.db.prepare('SELECT internal AS i FROM agent_runs WHERE id = ?').get(agentRunId) as { i: number } | undefined;
+  return Number(r?.i) === 1;
 }
 
 export function isAuditRun(store: Pick<Store, 'db'>, agentRunId: string): boolean {

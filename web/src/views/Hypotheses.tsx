@@ -1,5 +1,7 @@
 import { hypothesisCorrection, useHypotheses, type HypothesisView } from '../logic/feedback.js';
+import { useEvidenceFlags, type EvidenceFlagsState } from '../logic/evidenceFlags.js';
 import { useForm } from '../logic/hooks.js';
+import { EvidenceBadge } from './EvidenceChanged.js';
 
 /**
  * Research hypotheses per interview symptom (learning loop WP-A): the include override for the
@@ -7,6 +9,7 @@ import { useForm } from '../logic/hooks.js';
  */
 export function Hypotheses({ wsId }: { wsId: string }) {
   const h = useHypotheses(wsId);
+  const ef = useEvidenceFlags(wsId);
   if (h.hypotheses.length === 0 && !h.error) return null;
   return (
     <section>
@@ -14,7 +17,7 @@ export function Hypotheses({ wsId }: { wsId: string }) {
       {h.error && <div className="error">{h.error}</div>}
       {h.actionError && <div className="error">{h.actionError}</div>}
       {h.hypotheses.map((x) => (
-        <HypothesisCard key={x.id} item={x} used={h.used(x)} busy={h.busy} setInclude={h.setInclude} correct={h.correct} />
+        <HypothesisCard key={x.id} item={x} used={h.used(x)} busy={h.busy} setInclude={h.setInclude} correct={h.correct} ef={ef} wsId={wsId} />
       ))}
     </section>
   );
@@ -26,6 +29,8 @@ function HypothesisCard(props: {
   busy: boolean;
   setInclude: (id: string, include: boolean | null) => Promise<boolean>;
   correct: ReturnType<typeof useHypotheses>['correct'];
+  ef: EvidenceFlagsState;
+  wsId: string;
 }) {
   const { item: x } = props;
   const form = useForm({ hypothesis: x.hypothesis, confidence: String(x.confidence), reason: '' });
@@ -33,7 +38,8 @@ function HypothesisCard(props: {
   return (
     <div className="card">
       <div>
-        <span className="muted">Symptom: {x.symptomTitle}</span> <span className={`status ${x.status ?? 'pending'}`}>{x.status ?? 'pending'}</span>
+        <span className="muted">Symptom: {x.symptomTitle}</span> <span className={`status ${x.status ?? 'pending'}`}>{x.status ?? 'pending'}</span>{' '}
+        <EvidenceBadge ef={props.ef} wsId={props.wsId} itemType="hypothesis" itemId={x.id} />
       </div>
       <p>
         {x.hypothesis} <span className="muted">({x.confidence}% confidence)</span>

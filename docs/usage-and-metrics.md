@@ -23,7 +23,9 @@ The **Usage & prompts** page shows:
 - budget status (see [configuration.md](configuration.md#budgets));
 - a per-prompt-version trend (rating agreement, mean delta, review pass and first-round pass rate);
 - the calibration history of each role (revert to any earlier version);
-- every agent run with a paged event viewer.
+- every agent run with a paged event viewer. Planted-defect audit runs are labelled, with their own
+  line of runs and cost; their events are not shown (they quote the planted text), and the viewer says
+  the run's prompt holds a planted defect and points to the plant's detail.
 
 | Route | Serves |
 |---|---|
@@ -48,6 +50,9 @@ review issues by class and the knowledge-store metrics (human reads apart).
   runs".
 - A lessons table shows each lesson rule's effect per prompt version (the same figures as the
   Lessons page).
+- A "Reviewer catch rate" table shows the share of planted defects each reviewer model, prompt version
+  and council lens caught, per defect, with `n`, beside the reviewer-audit miss rate of the same window
+  (see [learning.md](learning.md#planted-defect-audits)). Plant runs never count in the other metrics.
 - The training-export exclusion summary is computed only when you press its button (it runs the
   whole export).
 

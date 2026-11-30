@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { fenceEvidence } from '../knowledge/trust.js';
+import { fenceEvidence, redactServed } from '../knowledge/trust.js';
 import { REPEAT_SIMILARITY, issueSimilarity } from '../learning/reviewIssues.js';
 import { renderTemplate } from '../prompts/index.js';
 import type { Store } from '../store/db.js';
@@ -75,24 +75,35 @@ export function openConcerns(
   return [...open.values()];
 }
 
-/** A recommendation's text as a round prompt shows it inside a fence: untrusted data, which can neither close its fence nor open another. */
-const fencedText = (label: string, text: Pick<Recommendation, 'title' | 'summary'>) => fenceEvidence(label, `Title: ${text.title}\n\n${text.summary}`);
+/**
+ * The one way a recommendation's text reaches a persona prompt (persona panel, its baseline and every round after the
+ * first, stakeholder reads, the flip check's reads through `personaReadInput`; council rounds 7 and 8, privacy/F15):
+ * its title and summary with the tree's identity secrets redacted, inside an evidence fence labelled `label` (the
+ * recommendation's id, or which text a round shows). The text is a research agent's (or a paraphrase run's) output,
+ * and a round's earlier text is stored as it was read, so a prompt shows either as untrusted data only, which can
+ * neither close its fence nor open another.
+ */
+export function fencedRecommendation(store: Store, workspaceId: string, label: string, text: Pick<Recommendation, 'title' | 'summary'>): string {
+  return fenceEvidence(label, redactServed(store, workspaceId, `Title: ${text.title}\n\n${text.summary}`));
+}
 
 /**
  * The part of the prompt of a round after the first (`persona_panel_round.md`), for the reader whose
  * current reaction is `last`: that the text changed, the text it read then (`last.textRead`) and the
  * text as it stands now (`current`), both fenced as data, and its own open concerns to rule on
  * (`listed`, in the order they are numbered, each with what was recorded of it: the prompt lists their
- * texts only). A reaction stored without its text has no earlier text to show: the prompt says so and
+ * texts only). Both texts go through `fencedRecommendation` (redacted). A reaction stored without its text has no earlier text to show: the prompt says so and
  * shows the text as it stands now only. Of earlier reads only `last` is read: the earlier text is the
  * reader's own earlier read, and nothing of any other reader can be in it.
  */
 export function roundPart(
+  store: Store,
   template: string,
   round: number,
   last: Pick<PersonaFeedback, 'concerns' | 'concernBasis' | 'earlierConcerns' | 'earlierConcernBasis' | 'rulings' | 'textHash' | 'textRead'>,
-  current: Pick<Recommendation, 'title' | 'summary'>,
+  current: Pick<Recommendation, 'workspaceId' | 'title' | 'summary'>,
 ): { text: string; listed: OpenConcern[] } {
+  const fenced = (label: string, text: Pick<Recommendation, 'title' | 'summary'>) => fencedRecommendation(store, current.workspaceId, label, text);
   const listed = openConcerns(last);
   const text = renderTemplate(template, {
     round: String(round),
@@ -100,9 +111,9 @@ export function roundPart(
       ? 'The text of the recommendation changed since you last read it.'
       : 'You last read it before the panel recorded which text a reader read: the text may have changed since.',
     earlier_text: last.textRead
-      ? `The text you read before:\n\n${fencedText('text_you_read_before', last.textRead)}`
+      ? `The text you read before:\n\n${fenced('text_you_read_before', last.textRead)}`
       : 'The text you read before was not kept, so it cannot be shown.',
-    current_text: fencedText('text_as_it_stands_now', current),
+    current_text: fenced('text_as_it_stands_now', current),
     earlier_concerns: listed.length ? listed.map((c, i) => `${i + 1}. ${c.text}`).join('\n') : 'None: you left no concern open.',
   });
   return { text, listed };

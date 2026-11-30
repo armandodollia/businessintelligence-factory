@@ -25,6 +25,7 @@ import { collectLessonSignals } from '../../../src/core/learning/lessons/signals
 import { lessonRepos } from '../../../src/core/learning/lessons/store.js';
 import { listOutcomes } from '../../../src/core/learning/outcomes.js';
 import { auditMisses } from '../../../src/core/learning/reviewerAudit.js';
+import { plantMisses, plantsSince } from '../../../src/core/learning/plants/store.js';
 import { issueRecurrence, listReviewIssues } from '../../../src/core/learning/reviewIssues.js';
 import { learningRepos } from '../../../src/core/learning/store.js';
 import { metricsReport } from '../../../src/core/metrics/report.js';
@@ -62,6 +63,7 @@ const NOT_A_SOURCE: Record<string, string> = {
   runUserPersonaLearning: 'runs user persona learning; its runs and proposals are in the personas section',
   activeRules: 'the cap on rules when a retro proposes one; the rules are in the lessons section (rulesWithEffect)',
   evaluateLessons: 'runs the lessons engine; what it writes is in the lessons section',
+  runWeeklyPlants: "runs the week's planted-defect audits; their counts are in the audits section (plantsSince)",
   LessonPrivacy: 'decides what a digest may quote',
   lessonsSettings: 'configuration (the configuration section)',
   treeIds: 'the nodes of a tree',
@@ -87,6 +89,7 @@ const NOT_A_SOURCE: Record<string, string> = {
   originRunOfRating: 'attributes a rating to the run that produced the rated value',
   ratingOriginIndex: 'attributes a rating to the run that produced the rated value',
   usageRepos: 'reached as usageRepos.agentRunAttempts, which is a source',
+  runServing: 'the failure text a report may show (withheld research and plant runs: their class only)',
   lessonRepos: 'reached as lessonRepos.proposals / retros / signals, which are sources',
 };
 
@@ -164,7 +167,7 @@ describe('every source has a section', () => {
   it('the query functions of the sections are the functions the retro, the lessons engine and the metrics view call', () => {
     const real: Partial<Queries> = {
       collectLessonSignals, listFeedback, ratingsWithSignals, listReviewIssues, issueRecurrence, listOutcomes, listPolicyEvents, knowledgeSignals,
-      knowledgeMetrics, auditMisses, rulesWithEffect, usageByRun, metricsReport,
+      knowledgeMetrics, auditMisses, plantMisses, plantsSince, rulesWithEffect, usageByRun, metricsReport,
     };
     for (const [name, fn] of Object.entries(real)) expect(QUERIES[name as keyof Queries], name).toBe(fn);
   });
@@ -189,6 +192,8 @@ describe('every source has a section', () => {
     'store.ratings': { repo: (s) => s.ratings },
     knowledgeSignals: { query: 'knowledgeSignals' },
     auditMisses: { query: 'auditMisses' },
+    plantMisses: { query: 'plantMisses' },
+    plantsSince: { query: 'plantsSince' },
     // Recorded signals reach the bundle as the lessons engine reads them: inside `collectLessonSignals`.
     'lessonRepos.signals': { repo: (s) => lessonRepos(s).signals },
     // The metrics view counts attempts by SQL in place; the bundle carries the rows of the same table.

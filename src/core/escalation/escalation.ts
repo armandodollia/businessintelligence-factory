@@ -231,7 +231,7 @@ export function escalationPromptWithReads(
   const reads: PromptRead[] = [];
   if (context.outputsRead) reads.push(context.outputsRead);
   const k = context.knowledge;
-  if (k) reads.push({ query: `review context: task ${task.id}`, scope: 'tree', results: k.results, tokensReturned: k.tokens, truncated: k.truncated, uploadDerived: k.uploadDerived });
+  if (k) reads.push({ query: `review context: task ${task.id}`, scope: 'tree', results: k.results, pieces: [], tokensReturned: k.tokens, truncated: k.truncated, uploadDerived: k.uploadDerived });
   return { prompt: parts.join('\n\n'), reads };
 }
 

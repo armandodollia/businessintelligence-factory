@@ -40,11 +40,28 @@ export function flowTypeKey(s: string): string {
 
 const nowIso = () => new Date().toISOString();
 
+/** Whether the tree's catalog was seeded, so `ensureCatalog` writes nothing. */
+export function catalogSeeded(store: Store, workspaceId: string): boolean {
+  return flowRepos(store).checklists.list({ rootWorkspaceId: rootOf(store, workspaceId), flowTypeId: null }).length > 0;
+}
+
+/**
+ * The catalog of a tree that was never seeded, as `ensureCatalog` would seed it, without writing: what a run that
+ * writes nothing but its own records reads (a plant run, review signals design §3.8 rule 1). Agents are never
+ * shown the ids of built-in types or checklists, so the view needs none.
+ */
+export function builtinCatalog(): { types: Array<Pick<FlowType, 'key' | 'name' | 'definition' | 'status'>>; checklists(typeKey?: string): ChecklistItem[] | undefined } {
+  return {
+    types: BUILTIN_FLOW_TYPES.map((t) => ({ ...t, status: 'active' })),
+    checklists: (typeKey) => BUILTIN_CHECKLISTS.find((c) => c.flowTypeKey === typeKey)?.items.map((i) => ({ ...i })),
+  };
+}
+
 /** Seeds the tree's catalog and built-in checklists (status active, origin builtin) once. Idempotent. */
 export function ensureCatalog(store: Store, workspaceId: string): void {
   const root = rootOf(store, workspaceId);
   const r = flowRepos(store);
-  const seeded = () => r.checklists.list({ rootWorkspaceId: root, flowTypeId: null }).length > 0;
+  const seeded = () => catalogSeeded(store, workspaceId);
   if (seeded()) return;
   store.transaction(() => {
     if (seeded()) return;

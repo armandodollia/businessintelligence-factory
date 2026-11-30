@@ -10,6 +10,8 @@
  *   the retracted version, `changed` on the version an accepted update replaced);
  * - `fact_retract` with `duplicateOf` / `entity_merge` → `duplicateSavedFromFeedback` (KS-6:
  *   `duplicate-saved` on a fact saved as `new` against a duplicate handshake).
+ * - `evidence_flag_dismiss` → `outcomesFromFlagFeedback` (review signals WP-B: "still holds" on an
+ *   evidence-changed flag is `held_after_evidence_change` / `confirmed` on the item's save decision).
  * The core primitives (`setIncludeInSynthesis`, `setOutputInclude`, `rejectUnitProposal`) write no
  * outcome, so an action never writes one twice. Listeners run inside the action's transaction.
  */
@@ -18,6 +20,7 @@ import type { Store } from '../store/db.js';
 import { factOutcomesFromFeedback } from '../knowledge/facts.js'; // KS-2
 import { duplicateSavedFromFeedback } from '../knowledge/outcomes.js'; // KS-6
 import { recordOverrideOutcome, recordUnitProposalRejected, type OutputKind } from './outcomes.js';
+import { outcomesFromFlagFeedback } from '../evidenceFlags/actions.js'; // review signals WP-B
 import type { DecisionOutcome } from './types.js';
 
 const OUTPUT_KINDS: ReadonlySet<string> = new Set<OutputKind>(['finding', 'recommendation', 'persona', 'competitor', 'hypothesis']);
@@ -43,6 +46,7 @@ export function outcomesFromFeedback(store: Store, event: FeedbackEvent): Decisi
     return [...factOutcomesFromFeedback(store, event), ...duplicateSavedFromFeedback(store, event)];
   }
   if (event.kind === 'entity_merge') return duplicateSavedFromFeedback(store, event);
+  if (event.kind === 'evidence_flag_dismiss') return outcomesFromFlagFeedback(store, event); // review signals WP-B
   if (event.kind === 'proposal_reject') {
     const proposal = store.unitProposals.get(event.targetId);
     if (!proposal) return [];

@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs';
 import type { ToolInput } from '../harness/tools/registry.js';
-import { loadPrompt, promptTemplate, renderTemplate, withCalibration } from '../prompts/index.js';
+import { personaRead, recommendationRead, type PromptRead } from '../knowledge/promptReads.js';
+import { loadPrompt, promptTemplate, promptVersion, renderTemplate, withCalibration } from '../prompts/index.js';
 import { recordPromptVersion } from '../prompts/store.js';
 import { isOutputUsable } from '../research/outputs.js';
 import { recordHarnessDecision, runAgent, throwIfAborted, type PhaseRunner, type ResearchDeps } from '../research/deps.js';
@@ -10,13 +10,14 @@ import { countedReaction } from '../scoring/priority.js';
 import type { AboutOthersFlag, Decision, ModelRef, PanelBaseline, Persona, PersonaFeedback, PersonaFeedbackTextField, Recommendation } from '../types.js';
 import { segmentPersonas } from '../stakeholders/personas.js';
 import { runStakeholderReads, type ReadsReport } from '../stakeholders/reads.js';
+import type { Store } from '../store/db.js';
 import { scopeOf } from '../workspace/tree.js';
 import {
-  BASELINE_SYSTEM_PROMPT, expectRulings, forgetRulings, keepEarlierRound, latestBaseline, markAgainstBaseline, notRuled, planRead, roundPart,
+  BASELINE_SYSTEM_PROMPT, expectRulings, fencedRecommendation, forgetRulings, keepEarlierRound, latestBaseline, markAgainstBaseline, notRuled, planRead, roundPart,
   storeBaseline, textHashOf, type OpenConcern,
 } from './panelRounds.js';
 import { panelSettings, seatOf, seatUnavailable, type PanelSeat, type PanelSettings } from './panelSettings.js';
-import { writeAgentMd } from './personas.js';
+import { compilePersonaMd } from './personas.js';
 
 /** Persona runs per (recommendation, persona) that may end without `submit_persona_feedback`. */
 export const PANEL_ATTEMPTS = 2;
@@ -116,23 +117,82 @@ export function panelSummary(rec: Pick<Recommendation, 'personaFeedback'>, perso
   return { simulated: true, n: fb.length, leftOut: all.length - fb.length, scores, disagreement, byAudience };
 }
 
-/** The agent.md system prompt of a persona; recompiled (and rewritten) when the file is missing. */
+/**
+ * The agent.md system prompt of a persona, compiled from its row as the database holds it now (the source of truth:
+ * the file can lag behind it after a crash, council round 9, correctness/F22).
+ */
 export function agentMdOf(deps: ResearchDeps, persona: Persona): string {
-  if (persona.agentMdPath && existsSync(persona.agentMdPath)) return readFileSync(persona.agentMdPath, 'utf8');
-  return writeAgentMd(deps.store, persona);
+  return compilePersonaMd(deps.store, deps.store.personas.get(persona.id) ?? persona);
 }
 
-function panelPrompt(template: string, rec: Recommendation, scope: string): string {
+/** The panel prompt template: in a configured panel the persona rules follow it (so it has another version); otherwise the text of before. */
+function panelTemplate(settings: PanelSettings | undefined): string {
+  const template = loadPrompt('persona_panel');
+  return settings ? `${template.text.trimEnd()}\n\n${promptTemplate('persona_panel_rules')}` : template.text;
+}
+
+/** The persona's agent.md with this business's approved persona calibration (calibration/persona.md) after it. */
+function personaSystemPrompt(deps: ResearchDeps, persona: Persona, workspaceId: string): string {
+  return withCalibration(agentMdOf(deps, persona), 'persona', calibrationScope(deps.store, deps.config, workspaceId));
+}
+
+/** The name of the scope a recommendation of `workspaceId` is read for. */
+function scopeName(deps: ResearchDeps, workspaceId: string): string {
+  const ws = deps.store.workspaces.get(workspaceId);
+  return ws ? scopeOf(ws).name : workspaceId;
+}
+
+/** The model (and effort) a persona reads on: its seat in a configured panel, else `roles.persona`. */
+function readerModel(deps: ResearchDeps, settings: PanelSettings | undefined, personas: Persona[], persona: Persona): { model: ModelRef; effort?: string } {
+  if (!settings) return { model: deps.config.roles.persona };
+  const { seat } = seatOf(settings, personas, persona);
+  return { model: { provider: seat.provider, model: seat.model }, ...(seat.effort !== undefined ? { effort: seat.effort } : {}) };
+}
+
+/**
+ * The prompt reads of a read of `rec`: the prompt carries the recommendation's text and, for a persona, the
+ * system prompt its agent.md, so both are logged before the run starts (`recommendationRead`, `personaRead`).
+ */
+function readsOf(deps: ResearchDeps, rec: Recommendation, systemPrompt: string, persona?: Persona): PromptRead[] {
+  const reads = [recommendationRead(deps.store, rec, `${persona ? 'panel' : 'baseline'} read of ${rec.id}`, `${rec.title}\n${rec.summary}`)];
+  return persona ? [...reads, personaRead(deps.store, persona, `panel reader ${persona.id}`, systemPrompt)] : reads;
+}
+
+/**
+ * What a persona's first read of `rec` is started with (flip detection, design 2026-11-26-review-signals-design.md
+ * §6.2): its system prompt, the panel prompt as the panel renders it now, its seat (model and effort), the
+ * prompt version the panel records and the prompt reads it logs. Built from the same parts the panel builds its
+ * reads from; writes nothing (the agent.md is compiled from the persona's row, as in the panel).
+ */
+export function personaReadInput(
+  deps: ResearchDeps,
+  rec: Recommendation,
+  persona: Persona,
+): { systemPrompt: string; prompt: string; model: ModelRef; effort?: string; promptVersion: string; promptReads: PromptRead[] } {
+  const settings = panelSettings(deps.config);
+  const template = panelTemplate(settings);
+  const systemPrompt = personaSystemPrompt(deps, persona, rec.workspaceId);
+  const personas = segmentPersonas(deps.store, rec.workspaceId).filter(isOutputUsable);
+  return {
+    systemPrompt,
+    prompt: panelPrompt(deps.store, template, rec, scopeName(deps, rec.workspaceId)),
+    ...readerModel(deps, settings, personas, persona),
+    promptVersion: promptVersion(`${systemPrompt}\n${template}`),
+    promptReads: readsOf(deps, rec, systemPrompt, persona),
+  };
+}
+
+/** The panel prompt of a read of `rec`: the recommendation fenced as untrusted, redacted data (`fencedRecommendation`). */
+function panelPrompt(store: Store, template: string, rec: Recommendation, scope: string): string {
   return renderTemplate(template, {
     recommendation_id: rec.id,
-    title: rec.title,
-    summary: rec.summary,
+    recommendation: fencedRecommendation(store, rec.workspaceId, rec.id, rec),
     scope,
   });
 }
 
 /** Last valid `submit_persona_feedback` decision of a run for `recId` (written by the dispatcher). */
-function feedbackOfRun(
+export function feedbackOfRun(
   deps: ResearchDeps,
   agentRunId: string,
   recId: string,
@@ -369,8 +429,7 @@ export async function runPersonaPanel(workspaceId: string, deps: ResearchDeps): 
     ...(settings ? { unavailable: [], rounds: { unchanged: 0, limitReached: [] } } : {}),
     ...(settings?.baseline ? { baseline: { stored: 0, unchanged: 0, limitReached: [], unavailable: [] } } : {}),
   };
-  const ws = store.workspaces.get(workspaceId);
-  const scope = ws ? scopeOf(ws).name : workspaceId;
+  const scope = scopeName(deps, workspaceId);
   // Only reviewed outputs go to the panel (spec §7.2): verified, or included by the user.
   // Audience segments only: stakeholder personas give stakeholder reads instead (stakeholder design §10).
   const personas = segmentPersonas(store, workspaceId).filter(isOutputUsable);
@@ -408,9 +467,7 @@ async function segmentPanel(
   settings: PanelSettings | undefined,
 ): Promise<void> {
   const { store, config } = deps;
-  const template = loadPrompt('persona_panel');
-  // Configured: the persona rules follow the panel prompt (so it has another version). Not configured: the text of before.
-  const text = settings ? `${template.text.trimEnd()}\n\n${promptTemplate('persona_panel_rules')}` : template.text;
+  const text = panelTemplate(settings);
   const unavailable = report.unavailable ?? [];
   const seatOfRun = ({ index, seat: { provider, model, effort } }: Seated) => ({ index, provider, model, ...(effort !== undefined ? { effort } : {}) });
 
@@ -451,18 +508,22 @@ async function segmentPanel(
     );
   };
 
-  /** One read of `rec`: the run and its one retry, on the reader's model and no other. The answer, or why there is none. */
+  /**
+   * One read of `rec`: the run and its one retry, on the reader's model and no other. The answer, or why there is none.
+   * Each run starts with the read of what it is shown (`readsOf`).
+   */
   const ask = async (rec: Recommendation, reader: Reader, read: Read): Promise<Answer | NoAnswer> => {
     const { persona, systemPrompt, model, effort } = reader;
     // promptVersion(system + template), with its exact text kept in the prompt store (learning loop WP-B).
     const version = recordPromptVersion(deps.store, 'persona', `${systemPrompt}\n${read.template}`);
+    const promptReads = readsOf(deps, rec, systemPrompt, persona);
     let reason = 'no submit_persona_feedback call';
     let lastRun = '';
     for (let attempt = 1; attempt <= PANEL_ATTEMPTS; attempt++) {
       throwIfAborted(deps.signal);
       const request = {
         kind: 'work', role: 'persona', workspaceId, round: read.round, attempt, prompt: read.prompt, systemPrompt,
-        model, needsBrowser: false, promptVersion: version, ...(effort !== undefined ? { effort } : {}),
+        model, needsBrowser: false, promptVersion: version, promptReads, ...(effort !== undefined ? { effort } : {}),
       } as const;
       let outcome: Awaited<ReturnType<typeof runAgent>>;
       if (read.listed === undefined) outcome = await runAgent(deps, request);
@@ -503,7 +564,7 @@ async function segmentPanel(
 
   /** The panel of before: the pair is read, whatever was read before. */
   const readAsBefore = async (rec: Recommendation, persona: Persona, systemPrompt: string): Promise<void> => {
-    const got = await ask(rec, { persona, systemPrompt, model: config.roles.persona }, { prompt: panelPrompt(text, rec, scope), template: text, round: 1 });
+    const got = await ask(rec, { persona, systemPrompt, model: config.roles.persona }, { prompt: panelPrompt(store, text, rec, scope), template: text, round: 1 });
     if ('input' in got) {
       attach(deps, rec.id, toFeedback(persona.id, got.input));
       report.feedback++;
@@ -516,8 +577,8 @@ async function segmentPanel(
    * of `last`, the reader's own current reaction (and of nothing else); and what the read is of.
    */
   const roundRead = (rec: Recommendation, round: number, last: PanelBaseline | undefined): { read: Read; of: ReadOf } => {
-    const prompt = panelPrompt(text, rec, scope);
-    const part = last ? roundPart(roundTemplate, round, last, rec) : undefined;
+    const prompt = panelPrompt(store, text, rec, scope);
+    const part = last ? roundPart(store, roundTemplate, round, last, rec) : undefined;
     const of: ReadOf = { round, textHash: textHashOf(rec), textRead: { title: rec.title, summary: rec.summary }, listed: part?.listed ?? [] };
     if (!part) return { read: { prompt, template: text, round, listed: 0 }, of };
     return { read: { prompt: `${prompt.trimEnd()}\n\n${part.text}`, template: `${text.trimEnd()}\n\n${roundTemplate}`, round, listed: of.listed.length }, of };
@@ -552,8 +613,7 @@ async function segmentPanel(
 
   const jobs: Array<Promise<void>> = [];
   for (const persona of personas) {
-    // This business's approved persona calibration (calibration/persona.md) goes after every persona's agent.md.
-    const systemPrompt = () => withCalibration(agentMdOf(deps, persona), 'persona', calibrationScope(store, config, workspaceId));
+    const systemPrompt = () => personaSystemPrompt(deps, persona, workspaceId);
     if (!settings) {
       const own = systemPrompt();
       for (const rec of recs) jobs.push(readAsBefore(rec, persona, own));

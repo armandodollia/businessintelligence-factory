@@ -27,13 +27,36 @@ export function findReplay(
   scope: 'run' | 'task',
   match: (payload: Record<string, unknown>) => boolean,
 ): Decision | undefined {
+  return replays(store, ctx, tool, scope, match).next().value ?? undefined;
+}
+
+/** Every Decision of `tool` within the replay scope whose payload matches, with its rowid, in the decisions' order. */
+export function findReplays(
+  store: Store,
+  ctx: RunContext,
+  tool: string,
+  scope: 'run' | 'task',
+  match: (payload: Record<string, unknown>) => boolean,
+): Array<{ decision: Decision; rowid: number }> {
+  const rowid = store.db.prepare('SELECT rowid AS n FROM decisions WHERE id = ?');
+  return [...replays(store, ctx, tool, scope, match)]
+    .map((decision) => ({ decision, rowid: (rowid.get(decision.id) as { n: number }).n }))
+    .sort((x, y) => x.rowid - y.rowid);
+}
+
+function* replays(
+  store: Store,
+  ctx: RunContext,
+  tool: string,
+  scope: 'run' | 'task',
+  match: (payload: Record<string, unknown>) => boolean,
+): Generator<Decision> {
   for (const runId of replayRunIds(store, ctx, scope)) {
     for (const d of store.decisions.list({ agentRunId: runId })) {
       const p = d.payload as Record<string, unknown> | null;
-      if (d.workspaceId === ctx.workspaceId && p && typeof p === 'object' && p.tool === tool && match(p)) return d;
+      if (d.workspaceId === ctx.workspaceId && p && typeof p === 'object' && p.tool === tool && match(p)) yield d;
     }
   }
-  return undefined;
 }
 
 /** Content key for titles: lowercase, collapsed whitespace. */

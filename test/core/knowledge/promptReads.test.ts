@@ -33,7 +33,7 @@ describe('prompt reads are logged before the run starts', () => {
     const res = await runAgent(env.deps, {
       kind: 'work', role: 'worker', workspaceId: 'ws_a', task, round: 1, attempt: 1, prompt: 'p', systemPrompt: 'sys',
       model: task.model, needsBrowser: false, promptVersion: 'pv_test',
-      promptReads: [{ query: 'briefing', scope: 'node', results: [{ id: 'fnd_x', kind: 'fact' }], tokensReturned: 12, uploadDerived: false }],
+      promptReads: [{ query: 'briefing', scope: 'node', results: [{ id: 'fnd_x', kind: 'fact' }], pieces: [], tokensReturned: 12, uploadDerived: false }],
     });
     const rows = knowledgeRepos(env.store).retrievalEvents.list({ agentRunId: res.agentRunId });
     expect(rows).toHaveLength(1);
@@ -51,7 +51,7 @@ describe('prompt reads are logged before the run starts', () => {
     await runAgent(env.deps, {
       kind: 'work', role: 'worker', workspaceId: 'ws_a', task, round: 1, attempt: 1, prompt: 'p', systemPrompt: 'sys',
       model: task.model, needsBrowser: false, promptVersion: 'pv',
-      promptReads: [{ query: 'q', scope: 'node', results: [], tokensReturned: 0, uploadDerived: false }],
+      promptReads: [{ query: 'q', scope: 'node', results: [], pieces: [], tokensReturned: 0, uploadDerived: false }],
     });
     expect(during).toBe(1);
   });
@@ -130,7 +130,7 @@ describe('prompt store covers retrieval_events.prompt_version', () => {
     await runAgent(env.deps, {
       kind: 'work', role: 'worker', workspaceId: 'ws_a', task, round: 1, attempt: 1, prompt: 'p', systemPrompt: 'system text',
       model: task.model, needsBrowser: false, promptVersion: 'pv_resolves',
-      promptReads: [{ query: 'q', scope: 'node', results: [], tokensReturned: 0, uploadDerived: false }],
+      promptReads: [{ query: 'q', scope: 'node', results: [], pieces: [], tokensReturned: 0, uploadDerived: false }],
     });
     expect(promptStoreGaps(env.store)).toEqual([]);
     knowledgeRepos(env.store).retrievalEvents.insert({

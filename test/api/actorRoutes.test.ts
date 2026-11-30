@@ -110,6 +110,7 @@ const ROUTES: Record<string, { test: string } | { exempt: string }> = {
   'POST /api/workspaces/:id/audits': { test: 'test/api/experimentRoutes.test.ts' },
   'POST /api/workspaces/:id/audit-schedules': { test: 'test/api/experimentRoutes.test.ts' },
   'POST /api/workspaces/:id/experiments': { test: 'test/api/experimentRoutes.test.ts' },
+  'POST /api/workspaces/:id/plants': { test: 'test/api/plantRoutes.test.ts' }, // planted-defect audits
   // flow records and ranking
   'POST /api/workspaces/:id/flows/verdicts/:verdictId/reaction': { test: 'test/api/flowRoutes.test.ts' },
   'POST /api/workspaces/:id/flows/:flowId/reaction': { test: 'test/api/flowRoutes.test.ts' },
@@ -133,6 +134,9 @@ const ROUTES: Record<string, { test: string } | { exempt: string }> = {
   'POST /api/workspaces/:id/stakeholder-reads/:readId/reaction': { test: 'test/api/stakeholderRoutes.test.ts' },
   // stakeholder positions: left, moved, promoted, demoted, returned
   'POST /api/workspaces/:id/stakeholders/:personaId/position': { test: 'test/api/stakeholderPositionRoutes.test.ts' },
+  // review signals WP-B: evidence-changed flags ("still holds", re-synthesize)
+  'POST /api/workspaces/:id/evidence-flags/:flagId/dismiss': { test: 'test/api/evidenceFlagRoutes.test.ts' },
+  'POST /api/workspaces/:id/evidence-flags/:flagId/resynthesize': { test: 'test/api/evidenceFlagRoutes.test.ts' },
 };
 
 /**

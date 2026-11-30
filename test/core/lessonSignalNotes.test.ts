@@ -23,7 +23,7 @@ describe('R2: lesson-signal notes need provenance', () => {
     const clean = t.task(t.a.id);
     const exposed = t.task(t.a.id);
     recordRetrieval({ store: t.store }, { workspaceId: t.a.id, agentRunId: exposed.worker.id, taskId: exposed.task.id, role: 'worker' }, {
-      tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_up', kind: 'artifact' }], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
+      tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_up', kind: 'artifact' }], pieces: [], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
     });
     const base = { workspaceId: t.a.id, role: 'reviewer' as const, category: 'audit:missed_issue', source: 'test' };
     const bare = recordLessonSignal(t.store, { ...base, sourceKey: 'bare', note: 'BARE NOTE' });

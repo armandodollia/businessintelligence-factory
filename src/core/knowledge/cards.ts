@@ -13,16 +13,19 @@
  * current facts, top recommendations, counts (facts current / stale / history, artifacts) and the last
  * research run.
  *
- * Every line carries the ids whose text it shows (`refs`, for the retrieval log) and its upload flag;
- * an upload-derived line is marked `[upload]`.
+ * Every line carries the ids whose text it shows (`refs`, for the retrieval log), the pieces of text it renders (an
+ * entity name's reference, the captures behind a flow name; `pieces`, council round 16) and its upload flag; an
+ * upload-derived line is marked `[upload]`.
  */
 import type { Store } from '../store/db.js';
 import { isHidden } from '../stakeholders/personas.js';
 import type { Entity, Finding, RetrievalResultRef } from '../types.js';
+// Planted-defect audits: a plant run reads the planted item's own text as planted (`env.overlay`), here too.
+import { overlayPersona, overlayText } from '../learning/plants/overlay.js';
 import { audiencesOf, scopeOf } from '../workspace/tree.js';
 import { entityNames, getEntity } from './entities.js';
 import { factFreshness } from './facts.js';
-import { entityIsUploadOnly, itemIsUploadDerived } from './provenance.js';
+import { capturePiece, entityIsUploadOnly, entityNamePiece, itemIsUploadDerived, piecesUploadDerived, servedIsUploadDerived, type ServedPiece } from './provenance.js';
 import {
   aroundVisible, artifactVisibleSql, day, factVisibleSql, internalWithheld, isCrossNodeCausal, recordVisibleSql, relationSourceNode, visParams, type ReadEnv, type Recover,
 } from './readCommon.js';
@@ -33,13 +36,19 @@ import { boundedText, laterPageNeed } from './paging.js';
 import { servedLine } from './texts.js';
 import { factUsableSql, outputUsableSql } from './usable.js';
 
-export type CardLine = { text: string; refs: RetrievalResultRef[]; upload: boolean };
+export type CardLine = {
+  text: string; refs: RetrievalResultRef[]; upload: boolean;
+  /** The pieces of text the line renders (`RetrievalEntry.pieces`): listed where the line is built. */
+  pieces?: ServedPiece[];
+};
 
 export type Card = {
   /** Identity only (paging rework): id, name (bounded), kind, home node; served on a card's first page. */
   header: Record<string, unknown>;
   headerRefs: RetrievalResultRef[];
   headerUpload: boolean;
+  /** The pieces the header renders (the entity's name). */
+  headerPieces: ServedPiece[];
   /** What the card is of (its entity, or its node as a `workspace` ref): listed with every line served (`cardPageLines`). */
   subject: RetrievalResultRef;
   /**
@@ -64,9 +73,9 @@ export function cardPageLines(card: Pick<Card, 'detail' | 'lines' | 'subject'>):
 }
 
 /** A name for a header, bounded (`boundedText`); a name cut there is served whole as a detail line too. */
-function headerName(name: string, detail: CardLine[], refs: RetrievalResultRef[] = [], upload = false): string {
+function headerName(name: string, detail: CardLine[], refs: RetrievalResultRef[] = [], upload = false, pieces: ServedPiece[] = []): string {
   const shown = boundedText(name, HEADER_NAME_JSON);
-  if (shown !== name) detail.push({ text: `name: ${name}`, refs, upload });
+  if (shown !== name) detail.push({ text: `name: ${name}`, refs, upload, pieces });
   return shown;
 }
 
@@ -107,17 +116,20 @@ export function factLine(env: ReadEnv, f: Finding): CardLine {
   if (fresh.stale) extra.push('stale');
   if (f.workspaceId !== ws) extra.push(`source ${f.workspaceId}`);
   return mark({
-    text: `[${f.id}] ${servedLine(env.store, ws, f.claim, LINE_TEXT)} (${extra.join(', ')})`,
+    text: `[${f.id}] ${servedLine(env.store, ws, overlayText(env.overlay, f.id, 'claim', f.claim), LINE_TEXT)} (${extra.join(', ')})`,
     refs: [{ id: f.id, kind: 'fact' }],
     upload: f.uploadDerived === true,
   });
 }
 
 /** Name of another entity for a relation line, with its refs and upload status. */
-function otherName(env: ReadEnv, id: string): { text: string; refs: RetrievalResultRef[]; upload: boolean } | undefined {
+function otherName(env: ReadEnv, id: string): Required<CardLine> | undefined {
   try {
     const e = getEntity(env.store, env.scope, id);
-    return { text: `${servedLine(env.store, env.scope.workspaceId, e.name, 120)} [${e.id}]`, refs: [{ id: e.id, kind: 'entity' }], upload: entityIsUploadOnly(env.store, e.id) };
+    return {
+      text: `${servedLine(env.store, env.scope.workspaceId, e.name, 120)} [${e.id}]`, refs: [{ id: e.id, kind: 'entity' }], upload: entityIsUploadOnly(env.store, e.id),
+      pieces: [entityNamePiece(env.store, e.id, e.name)],
+    };
   } catch {
     return undefined;
   }
@@ -142,7 +154,7 @@ function typedLines(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, group: 
     }));
   }
   for (const id of ids('personas', outputUsableSql('r'))) {
-    const per = store.personas.get(id)!;
+    const per = overlayPersona(env.overlay, store.personas.get(id)!);
     // A hidden stakeholder (stakeholder design §7): no profile field on the card. Nor, for a run that
     // follows former colleagues on the web, of a persona whose text is internal (stakeholder positions).
     const top = isHidden(per) || internalWithheld(env, per) ? [] : Object.entries(per.profile ?? {})
@@ -225,12 +237,13 @@ function relationLines(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, surv
         text: `${n.text}${label}`,
         refs: [...n.refs, ...(causal ? [{ id: edge.id, kind: 'relation' }, { id: edge.sourceId, kind: edge.sourceKind }] : [])],
         upload: n.upload || (causal && itemIsUploadDerived(env.store, edge.sourceId)),
+        pieces: n.pieces,
       });
     }
     left += Math.max(0, others.length - CARD_MAX_NAMES_PER_TYPE);
     if (!names.length) continue;
     const upload = names.some((n) => n.upload);
-    lines.push(mark({ text: `${type} ${names.map((n) => n.text).join(', ')}`, refs: names.flatMap((n) => n.refs), upload }));
+    lines.push(mark({ text: `${type} ${names.map((n) => n.text).join(', ')}`, refs: names.flatMap((n) => n.refs), upload, pieces: names.flatMap((n) => n.pieces ?? []) }));
   }
   return { lines, left };
 }
@@ -238,16 +251,17 @@ function relationLines(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, surv
 function flowLines(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, group: string[]): CardLine[] {
   const rows = env.store.db
     .prepare(
-      `SELECT cap.flow AS flow, cap.step AS step, cap.captured_at AS at, a.id AS art FROM artifact_captures cap JOIN artifacts a ON a.id = cap.artifact_id
+      `SELECT cap.id AS cap, cap.flow AS flow, cap.step AS step, cap.captured_at AS at, a.id AS art FROM artifact_captures cap JOIN artifacts a ON a.id = cap.artifact_id
        WHERE cap.entity_id IN (SELECT value FROM json_each(:grp)) AND cap.flow IS NOT NULL AND ${artifactVisibleSql('a')}
        ORDER BY cap.captured_at DESC, cap.rowid DESC`,
     )
-    .all({ grp: JSON.stringify(group), ...visParams(view, mode) }) as Array<{ flow: string; step: number | null; at: string; art: string }>;
-  const flows = new Map<string, { steps: Set<number>; last: string; arts: string[] }>();
+    .all({ grp: JSON.stringify(group), ...visParams(view, mode) }) as Array<{ cap: string; flow: string; step: number | null; at: string; art: string }>;
+  const flows = new Map<string, { steps: Set<number>; last: string; arts: string[]; caps: string[] }>();
   for (const r of rows) {
-    const f = flows.get(r.flow) ?? { steps: new Set<number>(), last: r.at, arts: [] };
+    const f = flows.get(r.flow) ?? { steps: new Set<number>(), last: r.at, arts: [], caps: [] };
     if (r.step !== null) f.steps.add(r.step);
     if (!f.arts.includes(r.art)) f.arts.push(r.art);
+    f.caps.push(r.cap);
     flows.set(r.flow, f);
   }
   return [...flows].map(([name, f]) => {
@@ -256,7 +270,10 @@ function flowLines(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, group: s
     return mark({
       text: `flow "${servedLine(env.store, env.scope.workspaceId, name, 80)}": ${f.steps.size} step${f.steps.size === 1 ? '' : 's'}, last walked ${day(f.last)} (latest: ${arts[0]})`,
       refs: f.arts.map((id) => ({ id, kind: 'artifact' })),
-      upload: f.arts.some((id) => env.store.artifacts.get(id)?.uploadDerived === true),
+      // The flow name and step numbers are the captures' own labels (council round 16, privacy/F10), judged by their
+      // writers as well as the rows' flags (council round 17).
+      upload: f.arts.some((id) => servedIsUploadDerived(env.store, id)) || piecesUploadDerived(env.store, f.caps.map(capturePiece)),
+      pieces: f.caps.map(capturePiece),
     });
   });
 }
@@ -269,12 +286,13 @@ export function entityCard(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, 
   const e = names.entity;
   const group = groupOf(store, e.id);
   const headerRefs: RetrievalResultRef[] = [{ id: e.id, kind: 'entity' }];
-  for (const a of names.aliases) if (a.entityId) headerRefs.push({ id: a.entityId, kind: 'entity' });
+  for (const a of names.aliases) headerRefs.push(a.ref);
   const detail: CardLine[] = [];
+  const namePiece = entityNamePiece(store, e.id, e.name);
   const header = {
     entity: {
       id: e.id,
-      name: headerName(servedLine(store, ws, e.name, 200), detail, [{ id: e.id, kind: 'entity' }], names.uploadOnly),
+      name: headerName(servedLine(store, ws, e.name, 200), detail, [{ id: e.id, kind: 'entity' }], names.uploadOnly, [namePiece]),
       kind: e.kind,
       home: e.workspaceId,
       ...(names.uploadOnly ? { upload: true } : {}),
@@ -284,7 +302,9 @@ export function entityCard(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, 
   for (const a of names.aliases) {
     detail.push({
       text: `alias: ${servedLine(store, ws, a.name, 120)}${a.uploadOnly ? ' [upload]' : ''}`,
-      refs: a.entityId ? [{ id: a.entityId, kind: 'entity' }] : [], upload: a.uploadOnly,
+      refs: [a.ref], upload: a.uploadOnly,
+      // An alias's reference (`enr_`), or a merged row's own name (its ref is the row).
+      pieces: [a.ref.kind === 'entity' ? entityNamePiece(store, a.ref.id, a.name) : { kind: 'name', id: a.ref.id }],
     });
   }
   const lines: CardLine[] = [...typedLines(env, view, mode, group)];
@@ -303,7 +323,9 @@ export function entityCard(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, 
       : 'nothing left out of this card for your scope. Unverified and history facts: search with include_unverified / include_history.',
     refs: [], upload: false,
   });
-  return { header, headerRefs, headerUpload: names.uploadOnly || names.aliases.some((a) => a.uploadOnly), subject: { id: e.id, kind: 'entity' }, detail, lines };
+  return {
+    header, headerRefs, headerUpload: names.uploadOnly || names.aliases.some((a) => a.uploadOnly), headerPieces: [namePiece], subject: { id: e.id, kind: 'entity' }, detail, lines,
+  };
 }
 
 /** The card of node `view.workspaceId` within its own view (`mode` node) or the tree. */
@@ -371,7 +393,7 @@ export function nodeCard(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode): C
       const e = getEntity(store, env.scope, r.id);
       lines.push(mark({
         text: `entity ${servedLine(store, ws, e.name, 120)} (${e.kind}) [${e.id}]: ${r.n} current fact${r.n === 1 ? '' : 's'}, last confirmed ${day(r.last)}`,
-        refs: [{ id: e.id, kind: 'entity' }], upload: entityIsUploadOnly(store, e.id),
+        refs: [{ id: e.id, kind: 'entity' }], upload: entityIsUploadOnly(store, e.id), pieces: [entityNamePiece(store, e.id, e.name)],
       }));
     } catch {
       // not in this tree (cannot happen for visible facts)
@@ -384,12 +406,12 @@ export function nodeCard(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode): C
   for (const { id } of recs) {
     const r = store.recommendations.get(id)!;
     lines.push(mark({
-      text: `recommendation [${r.id}] ${servedLine(store, ws, r.title, 160)} (priority ${r.priority})`,
+      text: `recommendation [${r.id}] ${servedLine(store, ws, overlayText(env.overlay, r.id, 'title', r.title), 160)} (priority ${r.priority})`,
       refs: [{ id: r.id, kind: 'record' }], upload: itemIsUploadDerived(store, r.id),
     }));
   }
   lines.push({ text: 'more: search (scope "tree" for the rest of the business), get_card with an entity_id, list_changes', refs: [], upload: false });
-  return { header, headerRefs: [], headerUpload: false, subject: { id: node.id, kind: 'workspace' }, detail, lines };
+  return { header, headerRefs: [], headerUpload: false, headerPieces: [], subject: { id: node.id, kind: 'workspace' }, detail, lines };
 }
 
 /** A node card line too big for a page: `read_workspace <node>` at that line, with the measured budget that holds it. */

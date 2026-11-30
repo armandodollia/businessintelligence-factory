@@ -47,6 +47,8 @@ export type OutcomeLabel = (typeof OUTCOME_LABELS)[number];
 export const OUTCOME_SOURCES = [
   'review_loop', 'supersede', 'what_changed', 'dispute', 'user_override', 'user_reject', 'fact_lineage',
   'reviewer_audit', // learning loop WP-F: an auditor on another model failed a review that passed
+  'planted_defect', // planted-defect audits: a plant run missed or caught a planted defect (on its own Decision)
+  'evidence_flag', // review signals WP-B: an item's cited evidence changed (label `stale`, never a lesson)
 ] as const;
 export type OutcomeSource = (typeof OUTCOME_SOURCES)[number];
 

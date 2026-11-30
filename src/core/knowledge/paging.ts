@@ -23,6 +23,7 @@
  *   with a note saying so, rather than an empty page.
  */
 import type { RetrievalResultRef } from '../types.js';
+import { uniquePieces, type ServedPiece } from './provenance.js';
 import { decodeCursorAt, encodeCursor, estimateTokens } from './budget.js';
 import { cutServedText, shortenItem, uniqueRefs, type Recover } from './readCommon.js';
 import { CONTENT_TRUST, fenceEvidence } from './trust.js';
@@ -34,6 +35,8 @@ export type PageItem = {
   /** Every stored item whose text this item carries (retrieval log). */
   refs: RetrievalResultRef[];
   upload: boolean;
+  /** The pieces of text (labels, captions, names, expected text) the item renders, listed by its renderer (council round 16). */
+  pieces?: readonly ServedPiece[] | undefined;
   /** Position-paged text: `meta(pos)` + `text: fenceEvidence(fence, body.slice(pos, …))`. */
   text?: { body: string; fence: string; meta: (pos: number) => Record<string, unknown> };
   /**
@@ -55,6 +58,8 @@ export type PageRequest = {
   header: Record<string, unknown>;
   headerRefs: RetrievalResultRef[];
   headerUpload: boolean;
+  /** The pieces the header renders (first page only). */
+  headerPieces?: readonly ServedPiece[] | undefined;
   /** Notes on every page (the dispatcher's role notes), first in `notes`. */
   notes?: readonly string[] | undefined;
   /** Notes about the item, first page only (after `notes`). */
@@ -70,6 +75,8 @@ export type AssembledPage = {
   data: Record<string, unknown>;
   /** Header refs (first page) and the refs of every item served, whole or cut. */
   results: RetrievalResultRef[];
+  /** The pieces of the header (first page) and of every item served, whole or cut: what the page rendered. */
+  pieces: ServedPiece[];
   uploadDerived: boolean;
   truncated: boolean;
   /** Items served on this page (whole, piece or cut). */
@@ -222,6 +229,7 @@ function tryAssemble(req: PageRequest, budget: number): AssembledPage | undefine
   return {
     data,
     results: uniqueRefs([...(first ? req.headerRefs : []), ...served.flatMap((s) => s.refs)]),
+    pieces: uniquePieces([...(first ? (req.headerPieces ?? []) : []), ...served.flatMap((s) => s.pieces ?? [])]),
     uploadDerived: (first && req.headerUpload) || served.some((s) => s.upload),
     truncated: more > 0,
     served: values.length,

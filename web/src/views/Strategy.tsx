@@ -1,7 +1,9 @@
+import { useEvidenceFlags } from '../logic/evidenceFlags.js';
 import { formatValue } from '../logic/format.js';
 import { useFindingIndex, useRecommendations, useScoringWeights, useStakeholderList } from '../logic/hooks.js';
 import type { RecommendationView, TreeFindingView } from '../logic/types.js';
 import { CriteriaRatings, CriterionRating } from './CriterionRating.js';
+import { EvidenceBadge } from './EvidenceChanged.js';
 import { EvidenceList } from './EvidenceList.js';
 import { LastReviewNote } from './LastReviewNote.js';
 import { PersonaPanel } from './personas/Panel.js';
@@ -12,6 +14,7 @@ export function Strategy({ wsId }: { wsId: string }) {
   const { recommendations, loading, error, reload } = recs;
   const index = useFindingIndex(wsId);
   const stakeholders = useStakeholderList(wsId);
+  const ef = useEvidenceFlags(wsId);
   return (
     <div>
       <h2>Strategy</h2>
@@ -72,7 +75,8 @@ export function Strategy({ wsId }: { wsId: string }) {
             <tr key={r.id}>
               <td>{i + 1}</td>
               <td>
-                <b>{r.title}</b> {r.status && <span className={`status ${r.status}`}>{r.status}</span>}
+                <b>{r.title}</b> {r.status && <span className={`status ${r.status}`}>{r.status}</span>}{' '}
+                <EvidenceBadge ef={ef} wsId={wsId} itemType="recommendation" itemId={r.id} />
                 <p>{r.summary}</p>
                 {recs.needsReviewFlag(r) && r.lastReview && <LastReviewNote review={r.lastReview} wsId={wsId} />}
                 <PanelToggle

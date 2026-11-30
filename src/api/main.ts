@@ -42,6 +42,8 @@ import { retroToolHandlers } from '../core/learning/lessons/retro.js'; // learni
 import { personaLearningToolHandlers } from '../core/personas/learn.js'; // persona learning
 import { recordLessonsPromptVersions } from '../core/learning/lessons/switch.js'; // ruling R1
 import { recoverExperiments } from '../core/learning/experiments.js'; // learning loop WP-F
+import { recoverPlants } from '../core/learning/plants/store.js'; // review signals WP-A
+import { wireEvidenceFlags } from '../core/evidenceFlags/wire.js'; // review signals WP-B
 // Desktop app (design 2026-11-16 §4): where things are, the port line, the setup check.
 import { openFolder } from '../core/runtime/openFolder.js';
 import { appVersion, runtimePaths, type Env, type RuntimePaths } from '../core/runtime/paths.js';
@@ -234,6 +236,8 @@ export async function boot(opts: BootOptions = {}): Promise<Booted> {
   // WP-D: subscribe before resuming, so events of resumed work are recorded and escalated.
   const recorders = attachEventRecorders({ store: runtime.store, events: runtime.events, config: runtime.config });
   const escalations = startEscalations(runtime.research);
+  // Review signals WP-B: evidence-changed flags follow task ends and user fact actions; every tree is swept once now.
+  const unwireFlags = wireEvidenceFlags(runtime.research);
   const report = resumeInterrupted(runtime.research);
   if (report.failedRuns.length || report.requeuedTasks.length || report.continuedRuns.length || report.continuedPipelines.length) {
     console.log(
@@ -247,6 +251,9 @@ export async function boot(opts: BootOptions = {}): Promise<Booted> {
   // Learning loop WP-F: experiments the last process left running are interrupted (resume failed their arm tasks).
   const interrupted = recoverExperiments(runtime.store);
   if (interrupted.length) console.log(`[bif] ${interrupted.length} experiments were interrupted by the restart`);
+  // Review signals WP-A: plants the last process left queued or running are invalid and may be planted again.
+  const strandedPlants = recoverPlants(runtime.store);
+  if (strandedPlants.length) console.log(`[bif] ${strandedPlants.length} planted-defect audits were interrupted by the restart`);
   // Pipeline schedules plus the built-in job sources: (WP-F) audit schedules, (WP-E) weekly retros.
   const scheduler = startScheduler(runtime.research);
   // KS-1: artifacts whose text is still `pending` (saved before a restart, or by older code paths)
@@ -272,6 +279,7 @@ export async function boot(opts: BootOptions = {}): Promise<Booted> {
   const closeAll = async () => {
     scheduler.stop();
     escalations.stop(); // WP-D
+    unwireFlags(); // review signals WP-B
     // Running agents first: they are what costs. Each is stopped with what it started and left as a
     // crash would leave it, for `resumeInterrupted` at the next start (see `Supervisor`).
     await runtime.supervisor.stopRuns();

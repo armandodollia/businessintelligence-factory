@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { REASON_MAX, rowBadges, stopText } from '../../logic/flows.js';
+import { checkStepMismatches, frictionCounts, frictionText, mismatchBadge, REASON_MAX, rowBadges, stopText } from '../../logic/flows.js';
 import { safeHref, shortDate } from '../../logic/format.js';
 import { artifactUrl } from '../../logic/hooks.js';
 import type { FlowStep, RankedFlowRow, ServedOverride } from '../../logic/types.js';
@@ -45,6 +45,7 @@ export function RowBadges({ row, ranked, noPersonas, overrides }: { row: RankedF
         </span>
       ))}
       {row.partial && <div className="small muted">{stopText(row.flow)}</div>}
+      {row.friction && <div className="small muted">{frictionText(row.friction)}</div>}
       {reasons.map((r, i) => (
         <div key={i} className="small">
           Your reason: {r}
@@ -54,8 +55,21 @@ export function RowBadges({ row, ranked, noPersonas, overrides }: { row: RankedF
   );
 }
 
-/** One step: its screenshot, what was done, what was observed and what it asked for. */
+/** The notes of a row of a type that is not ranked yet: partial, and how many steps were not as expected. */
+export function UnrankedNotes({ row }: { row: RankedFlowRow }) {
+  if (!row.partial && !row.friction) return null;
+  return (
+    <div className="badges">
+      {row.partial && <span className="tag">partial</span>}
+      {row.partial && <div className="small muted">{stopText(row.flow)}</div>}
+      {row.friction && <div className="small muted">{frictionText(row.friction)}</div>}
+    </div>
+  );
+}
+
+/** One step: its screenshot, what was done, what a first-time user would expect, what was observed and what it asked for. */
 export function StepCard({ step, anchor }: { step: FlowStep; anchor?: string }) {
+  const badge = mismatchBadge(step);
   return (
     <div className="flow-step" id={anchor}>
       <div className="small muted">Step {step.seq}</div>
@@ -69,6 +83,15 @@ export function StepCard({ step, anchor }: { step: FlowStep; anchor?: string }) 
       <dl>
         <dt>What was done</dt>
         <dd>{step.action}</dd>
+        <dt>Expected</dt>
+        {step.expectation === undefined ? (
+          <dd className="muted">not recorded</dd>
+        ) : (
+          <dd>
+            {step.expected}{' '}
+            {badge ? <span className="tag">{badge}</span> : <span className="small muted">as expected</span>}
+          </dd>
+        )}
         <dt>What we saw</dt>
         <dd>{step.observation}</dd>
         {step.asked.length > 0 && (
@@ -88,19 +111,37 @@ export function StepCard({ step, anchor }: { step: FlowStep; anchor?: string }) 
   );
 }
 
-/** The steps of a flow as a strip, in order. */
+/** The steps of a flow as a strip, in order, under how many were not as expected. */
 export function StepStrip({ steps, anchorOf }: { steps: FlowStep[]; anchorOf?: (seq: number) => string }) {
   if (steps.length === 0) return <p className="muted">No steps recorded.</p>;
   return (
-    <ol className="flow-steps" aria-label="steps">
-      {[...steps]
-        .sort((a, b) => a.seq - b.seq)
-        .map((s) => (
-          <li key={s.seq}>
-            <StepCard step={s} {...(anchorOf ? { anchor: anchorOf(s.seq) } : {})} />
-          </li>
-        ))}
-    </ol>
+    <>
+      <div className="small muted">{frictionText(frictionCounts(steps))}</div>
+      <ol className="flow-steps" aria-label="steps">
+        {[...steps]
+          .sort((a, b) => a.seq - b.seq)
+          .map((s) => (
+            <li key={s.seq}>
+              <StepCard step={s} {...(anchorOf ? { anchor: anchorOf(s.seq) } : {})} />
+            </li>
+          ))}
+      </ol>
+    </>
+  );
+}
+
+/** For a check answer: each step it rests on that was not as expected ("step 3: not as expected: asked for more"). */
+export function CheckStepMismatches({ stepRefs, steps }: { stepRefs: number[]; steps: FlowStep[] }) {
+  const notes = checkStepMismatches(stepRefs, steps);
+  if (notes.length === 0) return null;
+  return (
+    <>
+      {notes.map((n) => (
+        <div key={n.seq} className="small">
+          step {n.seq}: {n.text}
+        </div>
+      ))}
+    </>
   );
 }
 

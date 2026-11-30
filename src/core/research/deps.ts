@@ -10,6 +10,7 @@ import type { Decision, ModelRef, Phase, Role, Task } from '../types.js';
 import { recordPromptReads, type PromptRead } from '../knowledge/promptReads.js'; // KS-4
 import { lessonsOff, tagRun } from '../learning/runTags.js'; // learning loop WP-F
 import { lessonsMode } from '../learning/lessons/mode.js'; // wave-2 integration: withLessons marks runs
+import { promptHoldsInternal, type PromptSources } from '../stakeholders/kinds.js'; // internal runs (migration 35)
 
 /** Which agent step a run is for (used by fake pickers and logs). */
 export type AgentKind = 'orchestrate' | 'work' | 'revise' | 'review' | 'escalate' | 'retro' | 'audit'; // escalate: WP-D; retro: learning loop WP-E; audit: WP-F
@@ -34,10 +35,16 @@ export type AgentRequest = {
   promptReads?: PromptRead[];
   /**
    * Learning loop WP-F: tags written on the run once its id exists and before the agent starts (before
-   * the prompt reads), e.g. a reviewer audit's `auditId` (decisions of the run inherit it) or a council
-   * member's round and name.
+   * the prompt reads), e.g. a reviewer audit's `auditId` (decisions of the run inherit it), a council
+   * member's round and name, or `internal`: the prompt holds internal stakeholder text, so every Decision
+   * of the run is internal from its first one (`isInternalRun`).
    */
-  runTags?: { auditId?: string; lessonsOff?: boolean; councilRoundId?: string; councilMember?: string };
+  runTags?: { auditId?: string; lessonsOff?: boolean; councilRoundId?: string; councilMember?: string; internal?: boolean };
+  /**
+   * Stakeholder personas: what the prompt is built from (`PromptSources`). `runAgent` tags the run `internal` before
+   * it starts when the prompt holds internal stakeholder text (`promptHoldsInternal`), the one place that decides it.
+   */
+  promptSources?: PromptSources;
   /** Review council: the reasoning effort of a member (`RunOptions.effort`). */
   effort?: string;
   /**
@@ -50,6 +57,8 @@ export type AgentRequest = {
    * starts (after `runTags` and `promptReads`), e.g. to tell a tool handler what the run was asked.
    */
   onStart?: (ctx: RunContext) => void;
+  /** Asked once the run has its worker slot, before it is recorded: a reason it must not start (`RunOptions.mayStart`). */
+  mayStart?: () => string | undefined;
 };
 
 /** Returns an in-process script for a run (tests / dry runs); `undefined` → spawn the real CLI. */
@@ -97,6 +106,7 @@ export async function runAgent(
   };
   if (req.offline) opts.offline = true;
   if (req.effort !== undefined) opts.effort = req.effort;
+  if (req.mayStart) opts.mayStart = req.mayStart;
   if (fake) opts.fake = fake;
   if (deps.signal) opts.signal = deps.signal;
   // Learning loop WP-B: round / task type on the AgentRun, research run for usage and budgets.
@@ -110,7 +120,8 @@ export async function runAgent(
   // Learning loop WP-F tags. Wave-2 integration: a run started inside `withLessons('off')`, or for a
   // task whose stored flag is lessons-off, is stored with `lessons_off = 1` (prompt assembly reads it).
   const off = lessonsMode() === 'off' || (req.task ? lessonsOff(deps.store, { taskId: req.task.id }) : false);
-  const tags = off && !req.runTags?.lessonsOff ? { ...req.runTags, lessonsOff: true } : req.runTags;
+  const offTags = off && !req.runTags?.lessonsOff ? { ...req.runTags, lessonsOff: true } : req.runTags;
+  const tags = promptHoldsInternal(req.promptSources) ? { ...offTags, internal: true } : offTags;
   if (reads.length || tags || req.onStart) {
     opts.beforeStart = (runCtx) => {
       if (tags) tagRun(deps.store, runCtx.agentRunId, tags);
@@ -119,6 +130,22 @@ export async function runAgent(
     };
   }
   return deps.supervisor.run(opts);
+}
+
+/**
+ * A run over stored text that needs no web and measures no production run (review signals council round 6,
+ * privacy/F15): the flip check's paraphrase. It reads what the store holds, which can rest on an upload, and nothing
+ * it does needs a web or shell tool, so it always runs offline (`RunOptions.offline`: the CLI is offered none, only
+ * the harness tools). A provider that cannot enforce offline refuses the run before anything starts (the run fails
+ * with `offlineRefusal`); a caller that may use another model picks one with `offlineModel` first. A run that
+ * measures a production run (a plant review, a replay arm, a flip persona read or flow sitting) starts as that run
+ * does instead (R2; a review's web access is `reviewRunAccess`), so it is not started here.
+ */
+export function runOverStoredText(
+  deps: ResearchDeps,
+  req: AgentRequest & { model: ModelRef; needsBrowser: false; promptVersion: string },
+): Promise<RunOutcome> {
+  return runAgent(deps, { ...req, offline: true });
 }
 
 /**

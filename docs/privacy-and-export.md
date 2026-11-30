@@ -69,6 +69,28 @@ What the export contains is listed with each subsystem: [learning.md](learning.m
 lines), [flows.md](flows.md#your-reactions-with-reasons) (persona verdicts are never exported), and
 [learning.md](learning.md#experiments) (experiment and audit tags).
 
+## Planted defects
+
+A planted defect's text exists in three places only: its row in the plant tables, the plant run's
+prompt file in its run folder (removed with the usual retention) and that run's own Decisions. Nothing
+writes it to research: findings, recommendations, personas, flows, competitors, hypotheses, entities,
+texts and the search index never change. Also:
+
+- the training export leaves plant runs, their Decisions and their reads out entirely (other audit
+  Decisions are exported tagged), and plant tables are not exported;
+- the feedback bundle has plant counts per defect and item type only;
+- the live event stream and the OTLP export never send an event of a plant run, and the Decision list,
+  the review queue, the decision queue and the policy and bus event histories never list one;
+- plant ids and plant batch ids stay in the plant tables and the plant pages: the weekly retro is shown
+  plant counts only (so its Decisions, which are exported and sent live, cannot repeat an id), a missed
+  plant's lesson signal names the planted task, and the start of a batch is recorded with how many plants
+  it started;
+- plants never use upload-derived or upload-exposed items, private research or stakeholder personas;
+- the plant detail route is the only place plant text is served, with the business's redaction; the
+  Usage page lists plant runs with their cost, but not their events, which quote the planted text.
+
+Design: `docs/superpowers/specs/2026-11-26-review-signals-design.md` §3.8.
+
 ## Local-only server
 
 There is no authentication. The server binds to `127.0.0.1` only and:

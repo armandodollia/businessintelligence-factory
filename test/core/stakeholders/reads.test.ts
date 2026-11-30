@@ -9,9 +9,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { listFeedback } from '../../../src/core/feedback/events.js';
 import type { FakeScript } from '../../../src/core/harness/adapter.js';
 import type { RunContext } from '../../../src/core/harness/tokens.js';
+import { runIsUploadExposed } from '../../../src/core/knowledge/retrievalLog.js';
 import { runPersonaPanel } from '../../../src/core/market/panel.js';
 import { marketToolHandlers } from '../../../src/core/market/personas.js';
 import type { AgentRequest } from '../../../src/core/research/deps.js';
+import { exportTrainingData } from '../../../src/core/scoring/export.js';
 import { reactToRead, readsOf, runStakeholderReads, submitStakeholderReadHandler } from '../../../src/core/stakeholders/reads.js';
 import { StakeholderError } from '../../../src/core/stakeholders/statements.js';
 import { stakeholderRepos } from '../../../src/core/stakeholders/store.js';
@@ -298,6 +300,75 @@ describe('runStakeholderReads', () => {
     expect(capped.skippedByCap).toBe(0);
     const vMissing = v.store.decisions.list({ workspaceId: 'ws_a' }).filter((d) => (d.payload as { event?: string }).event === 'stakeholder_read_missing');
     expect(vMissing.map((d) => (d.payload as { willRetry: boolean }).willRetry)).toEqual([false]);
+  });
+
+  it('a read of a recommendation that rests on an upload is upload-exposed; what it logged stays out of the default export', async () => {
+    const t = seeded();
+    const MARK = 'ZEBRAUPLOADMARK';
+    const upload = t.artifacts.save({ workspaceId: 'ws_a', kind: 'upload', mime: 'text/plain', bytes: `internal notes: ${MARK}` });
+    const finding = t.store.findings.insert({
+      id: newId('fnd'), workspaceId: 'ws_a', runId: 'rrun_x', taskId: 'tsk_x', subject: 'Acme', claim: `Internal: ${MARK} churn is 9%`, criteria: {},
+      evidence: [upload.id], status: 'verified', createdAt: NOW, lifecycle: 'current',
+    });
+    t.store.recommendations.update('rec_1', { title: `Act on ${MARK} churn`, summary: `Because of ${MARK}.`, findingIds: [finding.id] });
+    const answering = t.state.pick;
+    // Each read of rec_1 restates it in a judgment call that cites nothing, then answers as usual.
+    t.state.pick = (req) => {
+      const script = answering(req);
+      if (!script || recOf(req) !== 'rec_1') return script;
+      return async (tools) => {
+        await tools.call('log_decision', { what: `${slugOf(req)} read "Act on ${MARK} churn"`, why: `${MARK} is the point`, confidence: 0.5 });
+        await script(tools);
+      };
+    };
+    await runStakeholderReads('ws_a', t.deps);
+    const runsOf = (recId: string) => t.reads().filter((r) => r.recommendationId === recId).map((r) => r.agentRunId);
+    expect(runsOf('rec_1')).toHaveLength(3);
+    for (const id of runsOf('rec_1')) expect(runIsUploadExposed(t.store, id), id).toBe(true);
+    for (const id of runsOf('rec_2')) expect(runIsUploadExposed(t.store, id), id).toBe(false);
+    expect(exportTrainingData('ws_a', { store: t.store }, true)).toContain(MARK);
+    expect(exportTrainingData('ws_a', { store: t.store })).not.toContain(MARK);
+  });
+
+  it('what a read run logged besides its read is internal: left out of the default export, as its read is', async () => {
+    const t = setup();
+    const INTERNAL = 'ZEBRAINTERNALMARK';
+    t.stakeholder('stk-cfo', { relation: `${INTERNAL}: reports to the board` });
+    t.rec('rec_1');
+    const answering = t.state.pick;
+    // The stakeholder restates its agent.md in a judgment call that cites nothing; the second attempt answers.
+    t.state.pick = (req) => {
+      const script = answering(req)!;
+      return async (tools) => {
+        await tools.call('log_decision', { what: `As the one who ${INTERNAL}`, why: 'my relation', confidence: 0.5 });
+        if (req.attempt > 1) await script(tools);
+      };
+    };
+    await runStakeholderReads('ws_a', t.deps);
+    expect(t.personaRuns().every((r) => r.systemPrompt.includes(INTERNAL))).toBe(true);
+    expect(t.personaRuns()).toHaveLength(2); // one with no read (a harness record says so), one with
+    expect(exportTrainingData('ws_a', { store: t.store }, true)).toContain(INTERNAL);
+    expect(exportTrainingData('ws_a', { store: t.store })).not.toContain(INTERNAL);
+  });
+
+  it('a read run is internal before it starts: an export taken while it runs (or after it crashed) leaves out what it logged', async () => {
+    const t = setup();
+    const INTERNAL = 'ZEBRAINTERNALMARK';
+    t.stakeholder('stk-cfo', { relation: `${INTERNAL}: reports to the board` });
+    t.rec('rec_1');
+    const during: string[] = [];
+    // The run logs its agent.md, an export is taken, then the run dies before any read or harness record.
+    t.state.pick = () => async (tools) => {
+      await tools.call('log_decision', { what: `As the one who ${INTERNAL}`, why: 'my relation', confidence: 0.5 });
+      during.push(exportTrainingData('ws_a', { store: t.store }), exportTrainingData('ws_a', { store: t.store }, true));
+      throw new Error('the process died');
+    };
+    await runStakeholderReads('ws_a', t.deps);
+    expect(during.length).toBeGreaterThan(0);
+    for (let i = 0; i < during.length; i += 2) {
+      expect(during[i + 1]).toContain(INTERNAL); // with uploads: exported
+      expect(during[i]).not.toContain(INTERNAL); // by default: internal while the run runs
+    }
   });
 
   it('disabled stakeholders run nothing', async () => {

@@ -1,6 +1,7 @@
 import type { SQLInputValue } from 'node:sqlite';
 import type { BifConfig } from '../config/schema.js';
 import type { BusEvent } from '../events.js';
+import { PLANT_RUN_SQL } from '../learning/plants/store.js';
 import { STOPPED_REQUEST_RESPONSE } from '../research/stop.js';
 import type { Store } from '../store/db.js';
 import { newId } from '../store/repos.js';
@@ -106,7 +107,12 @@ export type PolicyEventFilter = {
   limit?: number;
   /** KS-6: leave out events with these `site` values. */
   excludeSites?: readonly string[];
+  /** Planted-defect audits (review signals design §3.8): leave out the events of plant runs (what a served list does). */
+  excludePlantRuns?: boolean;
 };
+
+/** SQL predicate: the row's `agent_run_id` is no plant run (or the row has none). */
+export const NOT_A_PLANT_RUN = `(agent_run_id IS NULL OR agent_run_id NOT IN (SELECT id FROM agent_runs WHERE ${PLANT_RUN_SQL()}))`;
 
 /**
  * Policy events, oldest first. Query function for consumers such as the lessons engine (WP-E):
@@ -138,6 +144,7 @@ export function listPolicyEvents(store: Store, filter: PolicyEventFilter): Polic
     where.push(`(site IS NULL OR site NOT IN (${filter.excludeSites.map(() => '?').join(', ')}))`);
     params.push(...filter.excludeSites);
   }
+  if (filter.excludePlantRuns) where.push(NOT_A_PLANT_RUN);
   let sql = `SELECT * FROM policy_events WHERE ${where.join(' AND ')} ORDER BY created_at DESC, rowid DESC`;
   if (filter.limit !== undefined) {
     sql += ' LIMIT ?';

@@ -5,8 +5,9 @@ import { ReasonBox, reasonOf } from './parts.js';
 export type RowMode = 'react' | 'override' | 'compare';
 
 /**
- * The panel under a ranking row: agree / disagree with its position, rule that it is better than
- * another flow, or pick a flow to compare it with. Each reaction carries an optional reason.
+ * The panel under a ranking row: agree / disagree with its position, rule that it is better than another
+ * flow, or pick a flow to compare it with. Each reaction carries an optional reason. (How many of the
+ * flow's steps were not as expected is on the row itself, `RowBadges`.)
  */
 export function RowPanel({
   row,

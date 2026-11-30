@@ -31,7 +31,8 @@ import type { Decision, Task } from '../types.js';
 import { rootOf } from '../workspace/tree.js';
 import { recordOutcome, taskLastReviewDecision } from './outcomes.js';
 import { isExperimentTask } from './runTags.js';
-import type { AuditIssue, AuditMiss, AuditSchedule, AuditSummary, AuditTrigger, ReviewerAudit } from './wpfTypes.js';
+import { inDateWindow } from './plants/store.js';
+import type { AuditIssue, AuditMiss, AuditMissRate, AuditSchedule, AuditSummary, AuditTrigger, ReviewerAudit } from './wpfTypes.js';
 
 export type { AuditMiss, AuditSchedule, AuditSummary, ReviewerAudit } from './wpfTypes.js';
 
@@ -288,6 +289,16 @@ export function auditSummary(audits: ReviewerAudit[]): AuditSummary {
     running: audits.filter((a) => a.status === 'running').length,
     missRate: agree + miss ? Math.round((miss / (agree + miss)) * 1000) / 1000 : null,
   };
+}
+
+/**
+ * The miss rate of the tree's audits created in a `YYYY-MM-DD` window (each bound optional), as `auditSummary` counts it:
+ * the Metrics page shows it beside the planted-defect catch rate of the same window, served with it (council round 16,
+ * ui follow-up: one source of truth, the client computes neither).
+ */
+export function windowAuditMissRate(store: Store, filter: { rootWorkspaceId: string; since?: string; until?: string }): AuditMissRate {
+  const s = auditSummary(listAudits(store, { rootWorkspaceId: filter.rootWorkspaceId }).filter((a) => inDateWindow(a.createdAt, filter.since, filter.until)));
+  return { rate: s.missRate, n: s.agree + s.miss };
 }
 
 /** Filter of `auditMisses`. `rootWorkspaceId` is required: lesson signals never cross trees. */

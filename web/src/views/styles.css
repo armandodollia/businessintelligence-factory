@@ -82,6 +82,8 @@ table.strategy td:nth-child(2) { max-width: 320px; }
 
 /* business map */
 .flag { background: var(--warn-bg); border: 1px solid var(--warn-line); padding: 0.5em 0.8em; border-radius: 4px; }
+/* An "Evidence changed" badge is a tag: it keeps the tag's size, not the warning box's padding above. */
+.tag.flag { padding: 0 0.4em; border-radius: 3px; }
 
 /* evidence */
 .flow { margin: 0.4em 0; }
@@ -197,3 +199,6 @@ textarea.code { width: 100%; font-family: ui-monospace, monospace; font-size: 12
 .flow-checklists table.checklist td, .flow-checklists table.checklist th { text-align: left; padding: 0.2em 0.4em; border-bottom: 1px solid var(--line); }
 .flow-checklists table.checklist input:not([type]) { width: 100%; box-sizing: border-box; }
 @media (max-width: 760px) { .flows-layout { grid-template-columns: 1fr; } }
+
+/* --- review signals: a link to one task marks its row on the Research page --- */
+tr.focus td { background: var(--warn-bg); }

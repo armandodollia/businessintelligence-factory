@@ -220,6 +220,11 @@ export interface ResearchRun {
   pipelineId?: string;
   /** Why the run ended `failed` (migration 15). */
   failureReason?: string;
+  /**
+   * Review signals WP-B (migration 32): the evidence flag whose re-synthesis this run holds. A seeded
+   * run is inserted with its task already queued and has no orchestrator rounds (`executePhase`).
+   */
+  seededBy?: string;
 }
 
 /**
@@ -967,7 +972,7 @@ export interface EntityMergeSuggestion {
  */
 export type RetrievalTool =
   | 'search' | 'get_card' | 'expand' | 'read_artifact' | 'list_changes' | 'read_workspace' | 'prompt_context'
-  | 'save_finding';
+  | 'save_finding' | 'read_flow_catalog' | 'save_flow';
 /** Who retrieved: an agent role, or the user through the API (design §17). */
 export type RetrievalRole = Role | 'user';
 /** One returned item, in response order. `kind`: fact, passage, chunk, artifact, entity, record, card, ... */

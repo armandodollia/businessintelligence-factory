@@ -51,7 +51,7 @@ function history(t: T) {
   t.issue(xs[1]!, 'substantive', `login hunter2-SECRETPW was pasted; ${'long text '.repeat(40)}`);
   t.issue(xs[2]!, 'substantive', 'the market size has no date');
   recordRetrieval({ store: t.store }, { workspaceId: t.a.id, agentRunId: xs[0]!.worker.id, taskId: xs[0]!.task.id, role: 'worker' }, {
-    tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_upload', kind: 'artifact' }], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
+    tool: 'read_artifact', query: 'x', scope: 'node', results: [{ id: 'art_upload', kind: 'artifact' }], pieces: [], tokensReturned: 10, latencyMs: 1, uploadDerived: true,
   });
   recordFeedback(t.store, { workspaceId: t.a.id, kind: 'include_override', targetType: 'finding', targetId: 'fnd_1', afterJson: { include: false }, agentRunId: xs[2]!.worker.id, promptVersion: xs[2]!.worker.promptVersion! });
   return xs;

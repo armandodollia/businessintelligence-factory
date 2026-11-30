@@ -106,14 +106,14 @@ const changeTexts = (t: { store: Store }) => {
   for (const id of ['rec_1', 'rec_2']) t.store.recommendations.update(id, { summary: `Do ${id}, with a pilot first` });
 };
 
-/** `persona_panel.md` as rendered for a recommendation before this project. */
+/** `persona_panel.md` as rendered for a recommendation: since review signals round 7 (privacy/F15) the title and summary are in an evidence fence. */
 const legacyPrompt = (recId: string) =>
-  renderTemplate(promptTemplate('persona_panel'), { recommendation_id: recId, title: `Rec ${recId}`, summary: `Do ${recId}`, scope: 'Acme Payments' });
+  renderTemplate(promptTemplate('persona_panel'), { recommendation_id: recId, recommendation: `<<<EVIDENCE ${recId}\nTitle: Rec ${recId}\n\nDo ${recId}\n>>>`, scope: 'Acme Payments' });
 
 describe('without a personaPanel block nothing changes', () => {
-  it('the panel prompt file is the one of before this project', () => {
-    // The version of persona_panel.md on 2026-11-16. A change of that file gives every persona run a new prompt version.
-    expect(promptVersion(promptTemplate('persona_panel'))).toBe('d6358177');
+  it('the panel prompt file is the one of review signals round 7 (the recommendation fenced as untrusted data)', () => {
+    // The version of persona_panel.md since 2026-11-27 (d6358177 from 2026-11-16 until then). A change of that file gives every persona run a new prompt version.
+    expect(promptVersion(promptTemplate('persona_panel'))).toBe('6b2497b0');
   });
 
   it('same prompt text and version, same runs, same stored feedback, same report', async () => {
