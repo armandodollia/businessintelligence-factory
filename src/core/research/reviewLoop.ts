@@ -18,7 +18,7 @@ import { maxReasserts, recordReviewRound, recordRevisionResponses, reviewerDispu
 import { workerSystemPrompt, reviewerSystemPrompt } from './systemPrompts.js';
 import { formerColleagues, stakeholderTaskSection } from '../stakeholders/personas.js'; // stakeholder personas
 import { holdsInternal } from '../stakeholders/kinds.js';
-import { pageTextServed, quoteServed, sourceAddressServed } from '../stakeholders/withheld.js';
+import { pageTextServed, quoteServed, servedSourceAddress } from '../stakeholders/withheld.js';
 import { defaultConfig } from '../config/schema.js'; // KS-2
 import { liveObservations, reviewFactContext, type ReviewFactContext } from '../knowledge/factReview.js'; // KS-2
 import { inSlice, type ReviewSlice } from '../knowledge/readCommon.js'; // KS-4
@@ -224,8 +224,8 @@ export function reviewContext(
   }));
   add('Review mentions saved by this task', mentions.map((m) => {
     const served = quoteServed(store, m, task.id);
-    const shown = mentionReviewText(store, ws, m, served && m.sourceUrl !== undefined && sourceAddressServed(store, m.artifactId, m.sourceUrl, task.id)
-      ? { address: m.sourceUrl } : served ? {} : undefined);
+    const address = served && m.sourceUrl !== undefined ? servedSourceAddress(store, m.artifactId, m.sourceUrl, task.id) : undefined;
+    const shown = mentionReviewText(store, ws, m, served ? (address ? { address } : {}) : undefined);
     return {
       text: shown.text,
       refs: [{ id: m.id, kind: 'review_mention' }, ...(served ? [{ id: m.artifactId, kind: 'artifact' }] : [])],
@@ -368,7 +368,7 @@ function flowReviewText(store: Store, ws: string, f: Flow, steps: FlowStep[]): {
 
 /**
  * One review mention for the reviewer: polarity, quote, source and attribution; with its subject's name as a piece.
- * `copy`: what of its stored copy is served to the task (`quoteServed`: the quote and copy id; `sourceAddressServed`:
+ * `copy`: what of its stored copy is served to the task (`quoteServed`: the quote and copy id; `servedSourceAddress`:
  * the address), none when withheld.
  */
 function mentionReviewText(store: Store, ws: string, m: ReviewMention, copy: { address?: string } | undefined): { text: string; pieces: ServedPiece[] } {

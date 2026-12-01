@@ -117,6 +117,7 @@ export type ServedTextState = {
   duplicateOf?: string;
   /** The artifact whose chunks hold the text (`duplicateOf` or the artifact itself). */
   canonicalId: string;
+  /** Chunks of the text served to the reader (`servedChunks`). */
   chunkCount: number;
   /** The artifact's flag (or the canonical's): covers the error text and every chunk served for it. */
   uploadDerived: boolean;
@@ -150,7 +151,7 @@ export function servedTextState(store: Store, scope: KnowledgeScope, artifactId:
     tokenEstimate: row?.tokenEstimate ?? 0,
     truncated: textTruncated(row),
     canonicalId,
-    chunkCount: chunkCount(store, artifactId),
+    chunkCount: servedChunks(store, artifactId, scope.readerTaskId).length,
     uploadDerived: servedIsUploadDerived(store, artifactId) || canonicalFlag,
   };
   if (row?.extractor !== undefined) out.extractor = row.extractor;

@@ -33,6 +33,7 @@ import type { AgentRun, Decision, Task, UserRequest } from '../types.js';
 import { isHidden, stakeholderPersonas } from './personas.js';
 import { councilRoundTaskId } from '../council/store.js'; // review council
 import { urlKey } from '../knowledge/extract/urlKey.js';
+import { quoteDocument, redactedQuoteSpan, type QuoteDocument } from '../knowledge/quoteSpans.js';
 import { isOcrLocator, OCR_LOCATOR_MARK } from '../knowledge/ocr/locator.js';
 
 /** What a withheld task shows. */
@@ -134,35 +135,76 @@ export const chunkTextServedSql = (c: string): string =>
   `(COALESCE(${c}.locator, '') NOT LIKE '%${OCR_LOCATOR_MARK}' OR ${pageTextServedSql(`${c}.artifact_id`)})`;
 
 /**
- * Whether a quote of stored page text may be served to a reader: its copy is served (`pageTextServed`) and so is the
- * passage it was verified in (`chunkTextServed`: a quote of a transcription follows the copy it was transcribed from).
+ * Whether a stored quote of copy `artifactId` may be served to a reader: the copy is served (`pageTextServed`), and the
+ * quote occurs in its text (the canonical's passages, a duplicate's included) wholly within passages served to the
+ * reader (`chunkTextServed`). Fails closed: with any passage of the text held back, a quote with no match that avoids
+ * it is withheld (no match at all included). Judged at serve time from the stored quote text alone (`redactedQuoteSpan`), so a
+ * quote stored with no chunk, or before its copy was withheld, follows it too. When nothing of the text can be held back
+ * (the copy is its own canonical, the canonical is served, or it has no transcription: nearly always), no matching.
  */
-export function quoteServed(store: Store, quote: { artifactId: string; chunkId?: string | undefined }, readerTaskId?: string): boolean {
+export function quoteServed(store: Store, quote: { artifactId: string; quote?: string | undefined }, readerTaskId?: string): boolean {
   if (!pageTextServed(store, quote.artifactId, readerTaskId)) return false;
-  if (!quote.chunkId) return true;
-  const chunk = store.db.prepare('SELECT artifact_id AS artifactId, locator FROM chunks WHERE id = ?').get(quote.chunkId) as
-    | { artifactId: string; locator: string | null }
-    | undefined;
-  return !chunk || chunkTextServed(store, { artifactId: chunk.artifactId, locator: chunk.locator ?? undefined }, readerTaskId);
+  const canonical = store.db
+    .prepare('SELECT COALESCE((SELECT duplicate_of FROM artifact_texts WHERE artifact_id = ?), ?) AS id')
+    .get(quote.artifactId, quote.artifactId) as { id: string };
+  // Only a transcription of a canonical copy held back from the reader can be (`chunkTextServed`).
+  if (canonical.id === quote.artifactId || pageTextServed(store, canonical.id, readerTaskId)) return true;
+  const transcribed = store.db.prepare(`SELECT 1 FROM chunks WHERE artifact_id = ? AND locator LIKE '%${OCR_LOCATOR_MARK}' LIMIT 1`).get(canonical.id);
+  if (!transcribed) return true;
+  if (!quote.quote) return false;
+  const text = heldBackText(store, canonical.id);
+  return redactedQuoteSpan(text.doc, quote.quote, text.served) !== undefined;
 }
 
-/** SQL (0/1): `quoteServed` of the quote in columns `artifactCol` / `chunkCol`, with no reader. */
-export const quoteServedSql = (artifactCol: string, chunkCol: string): string =>
-  `(${pageTextServedSql(artifactCol)} AND NOT EXISTS (SELECT 1 FROM chunks qsc WHERE qsc.id = ${chunkCol} AND NOT ${chunkTextServedSql('qsc')}))`;
+/** Prepared texts of canonical copies, per store, by copy id and version of its passages (`heldBackText`). */
+const preparedTexts = new WeakMap<Store, Map<string, { version: string; doc: QuoteDocument; served: boolean[] }>>();
+/** At most this many copies stay prepared per store (one read path asks for the quotes of a few copies at most). */
+const PREPARED_TEXTS_MAX = 8;
 
 /**
- * Whether a source address of copy `artifactId` (a review mention's) may be served to a reader: the copy is served, and
- * the address is not one only a withheld capture of it recorded. A public capture can make a copy served later; the
- * address private research recorded stays withheld unless a served capture has it too.
+ * The text of canonical copy `canonicalId`, held back from the reader, as quotes are matched in it, with the passages
+ * the reader is served: exactly those that are not its transcriptions (`chunkTextServed`). Prepared once per version of
+ * its passages (their count and last row), as every quote of the copy a read serves is matched in the same text.
  */
-export function sourceAddressServed(store: Store, artifactId: string, address: string, readerTaskId?: string): boolean {
-  if (!pageTextServed(store, artifactId, readerTaskId)) return false;
+function heldBackText(store: Store, canonicalId: string): { doc: QuoteDocument; served: boolean[] } {
+  const v = store.db.prepare('SELECT COUNT(*) AS n, MAX(rowid) AS r FROM chunks WHERE artifact_id = ?').get(canonicalId) as { n: number; r: number | null };
+  const version = `${v.n}:${v.r ?? 0}`;
+  let byCopy = preparedTexts.get(store);
+  if (!byCopy) preparedTexts.set(store, (byCopy = new Map()));
+  const hit = byCopy.get(canonicalId);
+  if (hit?.version === version) return hit;
+  const chunks = store.db.prepare('SELECT locator, text FROM chunks WHERE artifact_id = ? ORDER BY seq').all(canonicalId) as Array<{ locator: string | null; text: string }>;
+  const prepared = { version, doc: quoteDocument(chunks.map((c) => c.text)), served: chunks.map((c) => !isOcrLocator(c.locator ?? undefined)) };
+  byCopy.delete(canonicalId);
+  byCopy.set(canonicalId, prepared);
+  if (byCopy.size > PREPARED_TEXTS_MAX) byCopy.delete(byCopy.keys().next().value!);
+  return prepared;
+}
+
+/**
+ * SQL (0/1) prefilter of `quoteServed` with no reader, for queries: the quote's copy is served. Rows it lets through
+ * are checked with `quoteServed` (a query that limits its rows may then return fewer than its limit).
+ */
+export const quoteServedSql = (artifactCol: string): string => pageTextServedSql(artifactCol);
+
+/**
+ * The source address of copy `artifactId` (a review mention's `address`) a reader may be served, if any. None when the
+ * copy is withheld. Otherwise the address itself unless a withheld capture of the copy recorded it, or an address
+ * with the same `urlKey` (which drops fragments and the like): then only an address a served capture recorded, that
+ * exact one when a served capture has it, else the served capture's own. A public capture can make a copy served
+ * later; what private research recorded never comes with it.
+ */
+export function servedSourceAddress(store: Store, artifactId: string, address: string, readerTaskId?: string): string | undefined {
+  if (!pageTextServed(store, artifactId, readerTaskId)) return undefined;
   const key = urlKey(address);
-  const captures = store.db.prepare('SELECT task_id AS taskId, source_url AS url, url_key AS key FROM artifact_captures WHERE artifact_id = ?').all(artifactId) as
+  const captures = store.db
+    .prepare('SELECT task_id AS taskId, source_url AS url, url_key AS key FROM artifact_captures WHERE artifact_id = ? ORDER BY captured_at, rowid')
+    .all(artifactId) as
     Array<{ taskId: string | null; url: string | null; key: string | null }>;
   const recorded = captures.filter((c) => c.url === address || (key !== undefined && c.key === key));
-  const served = (c: { taskId: string | null }) => !captureWithheld(store, c.taskId ?? undefined, readerTaskId);
-  return !recorded.length || recorded.some(served);
+  const served = recorded.filter((c) => !captureWithheld(store, c.taskId ?? undefined, readerTaskId));
+  if (recorded.length === served.length) return address;
+  return served.find((c) => c.url === address)?.url ?? served.find((c) => c.url)?.url ?? undefined;
 }
 
 export function withholding(store: Store): Withholding {

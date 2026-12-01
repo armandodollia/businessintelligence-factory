@@ -34,11 +34,11 @@ import { FLOW_TEXT_MAX, type Checklist, type FlowCheck } from '../flows/types.js
 import { knowledgeRepos } from '../store/repos.js';
 import type { Artifact, Finding, RetrievalResultRef, TextChunk } from '../types.js';
 import { isHidden } from '../stakeholders/personas.js';
-import { artifactWithheldSql, captureWithheld, chunkTextServed, pageTextServed, quoteServed, sourceAddressServed } from '../stakeholders/withheld.js';
+import { artifactWithheldSql, captureWithheld, chunkTextServed, pageTextServed, quoteServed, servedSourceAddress } from '../stakeholders/withheld.js';
 import { encodeCursor } from './budget.js';
 import { cardPageLines, entityCard, HEADER_NAME_JSON, nodeCard, nodeLineRecover } from './cards.js';
 import { getEntity } from './entities.js';
-import { normalizeText } from './extract/index.js';
+import { squashText } from './extract/normalize.js';
 import { factFreshness, isFactUsable, lineageVersions } from './facts.js';
 import { assemblePage, boundedText, laterPageNeed, type PageItem } from './paging.js';
 import { artifactLabelPieces, capturePiece, entityNamePiece, expectedPiece, itemIsExcluded, itemIsUploadDerived, piecesUploadDerived, servedIsUploadDerived, type ServedPiece } from './provenance.js';
@@ -142,9 +142,6 @@ function factById(env: ReadEnv, id: string): Finding {
   return f;
 }
 
-/** Whitespace-insensitive form (as the quote check of `save_finding`). */
-const squash = (s: string) => normalizeText(s).replace(/\s+/g, ' ').trim();
-
 /**
  * The passage around a quote (design §7.3 as amended): `expand <chunk>` when that chunk holds the whole
  * quote, else with the fewest neighbours (`around`) that hold it; none when no such call does.
@@ -152,11 +149,11 @@ const squash = (s: string) => normalizeText(s).replace(/\s+/g, ' ').trim();
 function quotePassage(env: ReadEnv, chunkId: string, quote: string): Recover | undefined {
   const c = knowledgeRepos(env.store).chunks.get(chunkId);
   if (!c) return undefined;
-  const q = squash(quote);
+  const q = squashText(quote);
   const all = servedChunks(env.store, c.artifactId, env.scope.readerTaskId);
   for (let n = 0; n <= MAX_AROUND; n++) {
     const text = all.filter((x) => x.seq >= c.seq - n && x.seq <= c.seq + n).map((x) => x.text).join('\n\n');
-    if (squash(text).includes(q)) return { kind: 'expand_chunk', tool: 'expand', input: { id: chunkId, ...(n ? { around: n } : {}) } };
+    if (squashText(text).includes(q)) return { kind: 'expand_chunk', tool: 'expand', input: { id: chunkId, ...(n ? { around: n } : {}) } };
   }
   return undefined;
 }
@@ -757,7 +754,7 @@ function expandMention(env: ReadEnv, id: string): Built {
   };
   // The quote, the stored copy and its address are text of the copy: served only when the copy is (`pageTextServed`).
   const served = quoteServed(store, m, env.scope.readerTaskId);
-  const address = served && m.sourceUrl !== undefined && sourceAddressServed(store, m.artifactId, m.sourceUrl, env.scope.readerTaskId) ? m.sourceUrl : undefined;
+  const address = served && m.sourceUrl !== undefined ? servedSourceAddress(store, m.artifactId, m.sourceUrl, env.scope.readerTaskId) : undefined;
   if (served) {
     const art: RetrievalResultRef[] = [{ id: m.artifactId, kind: 'artifact' }, ...(m.chunkId ? [{ id: m.chunkId, kind: 'chunk' }] : [])];
     const passage = m.chunkId ? quotePassage(env, m.chunkId, m.quote) : undefined;

@@ -37,7 +37,7 @@ import {
 import { scopeRank, type KnowledgeScope, type ScopeMode } from './scope.js';
 import { chunkSnippet, servedLine, SNIPPET_MAX_CHARS } from './texts.js';
 import { factUsableSql, outputUsableSql } from './usable.js';
-import { captureServedSql, chunkTextServedSql, quoteServedSql } from '../stakeholders/withheld.js'; // stakeholder personas
+import { captureServedSql, chunkTextServedSql, quoteServed, quoteServedSql } from '../stakeholders/withheld.js'; // stakeholder personas
 
 export const SEARCH_KINDS = ['fact', 'passage', 'artifact', 'entity', 'record'] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
@@ -415,7 +415,7 @@ const RECORD_TABLES = [
   // A mention is its stored copy's text: never matched, ranked or shown when the quote is withheld (`quoteServedSql`).
   {
     table: 'review_mentions', type: 'review_mention', cols: ['quote'], usable: '1', title: 'quote', entityCols: ['subject_entity_id'],
-    always: quoteServedSql('r.artifact_id', 'r.chunk_id'),
+    always: quoteServedSql('r.artifact_id'),
   },
 ] as const satisfies ReadonlyArray<{ table: string; type: string; cols: readonly string[]; usable: string; title: string; entityCols: readonly string[]; always?: string }>;
 
@@ -448,6 +448,8 @@ function searchRecords(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
       .all(params) as Array<{ id: string; ws: string; title: string; skind?: string; art?: string; pol?: string; st?: string }>;
     const ws = c.env.scope.workspaceId;
     for (const r of rows) {
+      // The prefilter (`quoteServedSql`) judges the copy only; the quote is judged on the passages it covers.
+      if (r.art !== undefined && !quoteServed(store, { artifactId: r.art, quote: r.title })) continue;
       const upload = itemIsUploadDerived(store, r.id);
       const refs: RetrievalResultRef[] = [{ id: r.id, kind: 'record' }];
       const hit: SearchHit = { kind: 'record', id: r.id, type: r.skind === 'strength' ? 'strength' : t.type };

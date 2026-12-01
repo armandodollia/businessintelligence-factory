@@ -32,6 +32,11 @@ export function normalizeText(s: string): string {
     .trim();
 }
 
+/** Whitespace-insensitive form of a text (`normalizeText`, every run of whitespace one space): how quotes are matched. */
+export function squashText(s: string): string {
+  return normalizeText(s).replace(/\s+/g, ' ').trim();
+}
+
 /** Token estimate used everywhere in the knowledge store: `ceil(chars / 4)` (UTF-16 units). */
 export function estimateTokens(s: string): number {
   return Math.ceil(s.length / 4);

@@ -74,11 +74,13 @@ briefing; and the quote check of `save_finding` and `save_review_mentions`, whic
 for such a copy. Runs of the task that captured the copy still read all of it. When the same bytes were
 also uploaded or captured by another task, that artifact stays served, but nothing of the private
 capture is shown with it (no label, entity link or flow from it), and what is shown comes from the
-served captures; a mention's source address that only a withheld capture recorded stays withheld. Background
+served captures; a mention's source address that a withheld capture recorded (also as the same address
+with another fragment) is never served, only the address a served capture recorded. Background
 OCR still transcribes a withheld copy (it is processing of your own captured data through your configured
 provider); the transcription is withheld with the copy, also through another copy that shares its text
-layer (a text duplicate serves the shared text, never the canonical's transcription), and a quote verified
-in it follows the same rule. The reviewer of this
+layer (a text duplicate serves the shared text, never the canonical's transcription). A quote follows the
+same rule: it is found over the whole text (a redaction mark in it matches anything) and served only where
+it lies wholly in passages served to the reader; when it cannot be found that way it is withheld. The reviewer of this
 task is given the same web rule as the worker.
 
 The company audit and filings prompts also capture public leadership, ownership and investor pages

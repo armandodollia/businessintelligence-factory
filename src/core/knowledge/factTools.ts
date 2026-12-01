@@ -25,7 +25,8 @@ import type { Decision, FindingEvidence, Finding, Task, TextChunk } from '../typ
 import { estimateTokens } from './budget.js';
 import { knowledgeSettings } from './config.js';
 import { blocksText, extract } from './extract/index.js';
-import { normalizeText } from './extract/normalize.js';
+import { squashText } from './extract/normalize.js';
+import { quoteSpan } from './quoteSpans.js';
 import {
   addObservation,
   factScope,
@@ -91,9 +92,6 @@ export const QUOTE_TOO_LONG = `quote is at most ${QUOTE_MAX_CHARS} characters: c
 
 type ArtifactTextView = { text: string; chunks: TextChunk[] };
 
-/** Whitespace-insensitive form used for the quote match. */
-const squash = (s: string) => normalizeText(s).replace(/\s+/g, ' ').trim();
-
 /**
  * The extracted text of an artifact: its chunks (or its canonical's, for a text duplicate). A
  * `pending` artifact is extracted first (`ensureExtracted`, KS-1), else in memory with the KS-1a
@@ -133,22 +131,6 @@ async function artifactText(env: FactToolEnv, artifactId: string, writerTaskId: 
   }
 }
 
-/** Neighbours `expand` may add around a chunk (`around` ≤ 3): the widest window a quote's start is looked up in. */
-const QUOTE_MAX_AROUND = 3;
-
-/**
- * The chunk a quote that no single chunk holds starts in: the first chunk of the shortest run of
- * consecutive chunks (up to `QUOTE_MAX_AROUND` + 1) whose text holds it whole (whitespace-normalized).
- */
-function quoteStartChunk(chunks: TextChunk[], q: string): TextChunk | undefined {
-  for (let n = 1; n <= QUOTE_MAX_AROUND; n++) {
-    for (let i = 0; i + n < chunks.length; i++) {
-      if (squash(chunks.slice(i, i + n + 1).map((c) => c.text).join('\n\n')).includes(q)) return chunks[i];
-    }
-  }
-  return undefined;
-}
-
 export type EvidenceRefInput = { artifact_id: string; chunk_id?: string | undefined; quote?: string | undefined };
 export type VerifiedRef = Omit<FindingEvidence, 'findingId' | 'seq'>;
 
@@ -177,7 +159,8 @@ export async function verifyEvidenceRefs(
     if (ref.chunk_id !== undefined) {
       const canonical = k.artifactTexts.get(id)?.duplicateOf ?? id;
       const chunk = k.chunks.get(ref.chunk_id);
-      if (!chunk || (chunk.artifactId !== id && chunk.artifactId !== canonical)) {
+      // A passage not served to the writer (another copy's withheld transcription) answers as unknown too.
+      if (!chunk || (chunk.artifactId !== id && chunk.artifactId !== canonical) || !chunkTextServed(env.store, chunk, writer.taskId)) {
         return { ok: false, error: `evidence_refs: chunk '${ref.chunk_id}' not found` };
       }
       row.chunkId = chunk.id;
@@ -190,22 +173,22 @@ export async function verifyEvidenceRefs(
       const quote = stripFences(given).trim();
       const text = await artifactText(env, id, writer.taskId);
       if (!text) return { ok: false, error: `evidence_refs: artifact '${id}': ${NO_TEXT_ERROR}` };
-      const q = squash(quote);
-      if (!q || !squash(stripFences(text.text)).includes(q)) {
+      const q = squashText(quote);
+      if (!q || !squashText(stripFences(text.text)).includes(q)) {
         const shown = capText(redactServed(env.store, workspaceId, quote), 80); // KS-4 gate: redact, then cut
         return { ok: false, error: `evidence_refs: quote not found in the extracted text of artifact '${id}' (whitespace-insensitive match): "${shown}"` };
       }
       row.quote = quote;
-      const hit = text.chunks.find((c) => squash(c.text).includes(q));
-      const start = hit ? undefined : quoteStartChunk(text.chunks, q);
-      // A quote across chunks: the chunk it starts in, whatever the hint (gate follow-up), so `expand <fact>`
-      // offers its passage (`expand <chunk>` with `around`) whenever one holds the whole quote.
-      if (start) row.chunkId = start.id;
-      if (hit) {
-        row.chunkId = hit.id;
-        const at = hit.text.indexOf(quote);
+      // The passage the quote starts in, matched as written over the whole text (`quoteSpan`, no window); a caller's
+      // hint stands only for a ref without a quote. A quote held whole by one passage also gets its offsets.
+      delete row.chunkId;
+      const span = quoteSpan(text.chunks.map((c) => c.text), quote);
+      const first = span ? text.chunks[span.first] : undefined;
+      if (first) {
+        row.chunkId = first.id;
+        const at = span!.first === span!.last ? first.text.indexOf(quote) : -1;
         if (at >= 0) {
-          row.charStart = hit.charStart + at;
+          row.charStart = first.charStart + at;
           row.charEnd = row.charStart + quote.length;
         }
       } else if (!text.chunks.length) {

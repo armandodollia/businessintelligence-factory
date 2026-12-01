@@ -25,13 +25,13 @@
  */
 import { createHash } from 'node:crypto';
 import type { EntityRef } from '../knowledge/entities.js';
-import { normalizeText } from '../knowledge/extract/normalize.js';
+import { squashText } from '../knowledge/extract/normalize.js';
 import { QUOTE_MAX_CHARS, verifyEvidenceRefs, type FactToolEnv } from '../knowledge/factTools.js';
 import { scopeFor } from '../knowledge/scope.js';
 import { redactServed, stripFences } from '../knowledge/trust.js';
 import type { Store } from '../store/db.js';
 import { newId } from '../store/repos.js';
-import { quoteServed, sourceAddressServed } from '../stakeholders/withheld.js'; // stakeholder personas
+import { quoteServed, servedSourceAddress } from '../stakeholders/withheld.js'; // stakeholder personas
 import { rootOf } from '../workspace/tree.js';
 import { activeChecklists, flowTypeByKey } from './catalog.js';
 import type { FlowsSettings } from './config.js';
@@ -65,7 +65,7 @@ function cleanText(store: Store, workspaceId: string, s: string): string {
 
 /** sha256 of the quote, whitespace-squashed and lowercased. */
 function quoteHash(quote: string): string {
-  return createHash('sha256').update(normalizeText(quote).replace(/\s+/g, ' ').trim().toLowerCase()).digest('hex');
+  return createHash('sha256').update(squashText(quote).toLowerCase()).digest('hex');
 }
 
 /** An ISO timestamp for a parseable date not after `now`; undefined (undated) otherwise. */
@@ -186,13 +186,13 @@ export type ServedReviewMention = Omit<ReviewMention, 'artifactId' | 'chunkId' |
 /**
  * `m` as served to a reader. Its quote, quote hash and stored copy ids are text of the copy (`quoteServed`): a mention
  * whose quote is withheld keeps its row (polarity, dates, attribution, counts) and says `quoteWithheld`. Its source
- * address is served only when a withheld capture did not alone record it (`sourceAddressServed`).
+ * address is the one a served capture vouches for (`servedSourceAddress`).
  */
 export function servedReviewMention(store: Store, m: ReviewMention, readerTaskId?: string): ServedReviewMention {
   const { artifactId, chunkId, sourceUrl, quoteHash, ...rest } = m;
   if (!quoteServed(store, m, readerTaskId)) return { ...rest, quote: '', quoteWithheld: true };
-  const address = sourceUrl !== undefined && sourceAddressServed(store, artifactId, sourceUrl, readerTaskId);
-  return { ...rest, artifactId, quoteHash, ...(chunkId !== undefined ? { chunkId } : {}), ...(address ? { sourceUrl } : {}) };
+  const address = sourceUrl !== undefined ? servedSourceAddress(store, artifactId, sourceUrl, readerTaskId) : undefined;
+  return { ...rest, artifactId, quoteHash, ...(chunkId !== undefined ? { chunkId } : {}), ...(address !== undefined ? { sourceUrl: address } : {}) };
 }
 
 /** A mention counts toward a threshold when it is dated within the window and attributed with enough confidence. */
