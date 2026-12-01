@@ -48,7 +48,7 @@ import { currentOfLineage, flowSteps, FlowInputError, isPrimaryVariant, rankable
 import { flowFrictionCounts } from '../core/flows/friction.js';
 import { explainPosition, nodeRanking, usablePersonaIds } from '../core/flows/rankings.js';
 import { flowRepos } from '../core/flows/repos.js';
-import { mentionCounts } from '../core/flows/reviews.js';
+import { mentionCounts, servedReviewMention } from '../core/flows/reviews.js';
 import type { CheckAnswer, Flow, FlowOverride, FlowVerdict } from '../core/flows/types.js';
 import { liveVerdicts } from '../core/flows/verdicts.js';
 import { itemIsUploadDerived } from '../core/knowledge/provenance.js';
@@ -291,7 +291,8 @@ export function mountFlowRoutes(app: Hono, deps: FlowRouteDeps, workspace: (id: 
         steps: flowSteps(store, flow.id),
         ...why,
         overrides: why.overrides.map((o) => servedOverride(ws.id, o)),
-        mentions: why.mentions.map((m) => ({ ...m, counted: mentionCounts(m, settings, now) })),
+        // A mention whose stored copy is withheld keeps its row and counts, without the copy's text (`servedReviewMention`).
+        mentions: why.mentions.map((m) => ({ ...servedReviewMention(store, m), counted: mentionCounts(m, settings, now) })),
         verdicts: why.verdicts.map((v) => ({
           ...servedVerdict(v),
           opponent: opponent(v.opponentId),
@@ -400,7 +401,7 @@ export function mountFlowRoutes(app: Hono, deps: FlowRouteDeps, workspace: (id: 
     `${base}/mentions/:mentionId/attribution`,
     wrap(async (c, ws) => {
       const { reason: why, ...input } = await body(c, schemas.attribution);
-      return c.json(correctAttributionAs(store, config, actor(), ws.id, c.req.param('mentionId')!, input, why));
+      return c.json(servedReviewMention(store, correctAttributionAs(store, config, actor(), ws.id, c.req.param('mentionId')!, input, why)));
     }),
   );
 }

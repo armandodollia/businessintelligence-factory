@@ -8,6 +8,8 @@ import { uploadInternal } from '../../../src/core/internal/uploads.js';
 import { mergeEntities, resolveEntity } from '../../../src/core/knowledge/entities.js';
 import { ingestorFor } from '../../../src/core/knowledge/ingest.js';
 import { runIsUploadExposed } from '../../../src/core/knowledge/retrievalLog.js';
+import { escalationPromptWithReads } from '../../../src/core/escalation/escalation.js';
+import { flowRepos } from '../../../src/core/flows/repos.js';
 import { reviewerRunInput } from '../../../src/core/research/reviewLoop.js';
 import { scopeFor } from '../../../src/core/knowledge/scope.js';
 import type { Store } from '../../../src/core/store/db.js';
@@ -199,6 +201,76 @@ describe('reviewer slice (design §9)', () => {
       const { prompt } = reviewerRunInput({ store: t.store, config: t.config }, t.store.tasks.get(tk.id)!, 1);
       const offered = prompt.slice(prompt.indexOf('## Evidence artifact ids'), prompt.indexOf('## Ids you can open'));
       expect(offered).not.toContain(copy.id);
+      expect(prompt.slice(prompt.indexOf('## Ids you can open'))).toContain(copy.id);
+    });
+
+    describe('a page that became withheld after the task quoted it (council round 3)', () => {
+      const QUOTE = 'The CFO rejected the merger on April 9.';
+      /**
+       * A page captured by own-stakeholder research, read and quoted by another task while it was visible, then withheld:
+       * the node gains a hidden stakeholder.
+       */
+      const withheldLater = async (t: ReturnType<typeof ks4>) => {
+        const research = task(t, { type: 'own_stakeholders', status: 'verified' });
+        const page = await t.page('ws_a', `Interview notes. ${QUOTE} More notes.`, { taskId: research.id });
+        const tk = task(t, { status: 'running', result: { summary: 'Reviewed CFO disclosures' } });
+        const hide = () =>
+          t.store.personas.insert({
+            id: newId('per'), workspaceId: 'ws_a', slug: 'stk-cfo', segment: 'CFO', profile: {}, agentMdPath: '/tmp/x.md', version: 1,
+            kind: 'stakeholder', stakeholderType: 'leader', subjectKind: 'own', status: 'verified', disclosure: 'hidden',
+          } as never);
+        return { page, tk, hide, worker: t.ctx('ws_a', 'worker', { taskId: tk.id }), reviewer: t.ctx('ws_a', 'reviewer', { taskId: tk.id }) };
+      };
+
+      it('its verified quote is in neither the reviewer nor the escalation prompt, nor in their prompt reads', async () => {
+        const t = ks4(opened);
+        const w = await withheldLater(t);
+        await t.call(w.worker, 'save_finding', {
+          claim: 'The CFO gave an interview', subject: 'Acme', evidence: [w.page.id], evidence_refs: [{ artifact_id: w.page.id, quote: QUOTE }], relation: 'new',
+        });
+        w.hide();
+        t.store.tasks.update(w.tk.id, { status: 'reviewing', submittedRound: 1 });
+        const current = t.store.tasks.get(w.tk.id)!;
+        expect((await t.handle(w.reviewer, 'read_artifact', { artifact_id: w.page.id, mode: 'text' })).ok).toBe(false);
+        const review = reviewerRunInput({ store: t.store, config: t.config }, current, 1);
+        expect(review.prompt).not.toContain(QUOTE);
+        const escalation = escalationPromptWithReads(t.store, { ...current, status: 'unverified' }, 3, t.config);
+        expect(escalation.prompt).not.toContain(QUOTE);
+        for (const reads of [review.promptReads, escalation.reads]) expect(JSON.stringify(reads)).not.toContain(w.page.id);
+      });
+
+      it('a review mention quoting it shows no quote to the reviewer, in the prompt or through expand', async () => {
+        const t = ks4(opened);
+        const w = await withheldLater(t);
+        const subject = resolveEntity(t.store, scopeFor(t.store, 'ws_a'), { kind: 'company', name: 'Acme' });
+        const mention = flowRepos(t.store).reviewMentions.insert({
+          id: newId('rvm'), workspaceId: 'ws_a', rootWorkspaceId: 'ws_a', subjectEntityId: subject.id, sourceType: 'forum', artifactId: w.page.id,
+          quote: QUOTE, quoteHash: 'h', polarity: 'negative', attributionConfidence: 0.9, taskId: w.tk.id, createdAt: new Date().toISOString(),
+        });
+        w.hide();
+        const { prompt } = reviewerRunInput({ store: t.store, config: t.config }, t.store.tasks.get(w.tk.id)!, 1);
+        expect(prompt).toContain(mention.id);
+        expect(prompt).not.toContain(QUOTE);
+        const expanded = await t.handle(w.reviewer, 'expand', { id: mention.id });
+        expect(expanded.ok).toBe(true);
+        expect(JSON.stringify(expanded)).not.toContain(QUOTE);
+      });
+    });
+
+    it('a hypothesis citing another task\'s withheld page copy names it as closed', async () => {
+      const t = ks4(opened);
+      const own = task(t, { type: 'own_stakeholders', status: 'running' });
+      const copy = await t.page('ws_a', 'Private page copy of the CFO profile.', { taskId: own.id });
+      const symptom = t.store.symptoms.insert({ id: newId('sym'), workspaceId: 'ws_a', kind: 'symptom', title: 'Deals stall', detail: 'd', criteria: {}, evidence: [] });
+      const tk = task(t, { type: 'symptom_hypotheses', result: { summary: 'One hypothesis' } });
+      t.store.symptomHypotheses.insert({
+        id: newId('hyp'), workspaceId: 'ws_a', symptomId: symptom.id, hypothesis: 'The CFO blocks deals', confidence: 50, evidence: [copy.id],
+        createdAt: new Date().toISOString(), taskId: tk.id, taskRound: 1, status: 'pending',
+      });
+      const r = t.ctx('ws_a', 'reviewer', { taskId: tk.id });
+      expect((await t.handle(r, 'read_artifact', { artifact_id: copy.id, mode: 'text' })).ok).toBe(false);
+      const { prompt } = reviewerRunInput({ store: t.store, config: t.config }, t.store.tasks.get(tk.id)!, 1);
+      expect(prompt.slice(prompt.indexOf('## Evidence artifact ids'), prompt.indexOf('## Ids you can open'))).not.toContain(copy.id);
       expect(prompt.slice(prompt.indexOf('## Ids you can open'))).toContain(copy.id);
     });
 

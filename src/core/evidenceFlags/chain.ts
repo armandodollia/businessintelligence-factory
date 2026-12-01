@@ -9,7 +9,7 @@ import { artifactLabelWriters } from '../evidence/artifacts.js';
 import { flowRepos } from '../flows/repos.js';
 import { servedLine } from '../knowledge/texts.js';
 import { exportExclusion } from '../scoring/export.js';
-import { artifactWithheld, withholding } from '../stakeholders/withheld.js';
+import { pageTextServed, withholding } from '../stakeholders/withheld.js';
 import type { Store } from '../store/db.js';
 import { rootOf } from '../workspace/tree.js';
 import { flaggedItem, flagRepo, flagServesUpload, inTreeArtifact, recordServedWriters } from './store.js';
@@ -88,7 +88,7 @@ export function servedChain(store: Store, workspaceId: string, flag: Pick<Eviden
         // Another tree's artifact is an unknown id before anything else is looked up (round 15, direction C2).
         const a = inTreeArtifact(store, root, id);
         if (!a) return GONE;
-        if (artifactWithheld(store, id)) return undefined;
+        if (!pageTextServed(store, id)) return undefined;
         return line(a.title ?? a.description ?? a.sourceUrl ?? a.kind);
       }
       case 'finding': {

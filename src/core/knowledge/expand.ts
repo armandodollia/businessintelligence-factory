@@ -34,7 +34,7 @@ import { FLOW_TEXT_MAX, type Checklist, type FlowCheck } from '../flows/types.js
 import { knowledgeRepos } from '../store/repos.js';
 import type { Artifact, Finding, RetrievalResultRef, TextChunk } from '../types.js';
 import { isHidden } from '../stakeholders/personas.js';
-import { artifactWithheldSql, captureWithheld } from '../stakeholders/withheld.js';
+import { artifactWithheldSql, captureWithheld, chunkTextServed, pageTextServed, quoteServed, sourceAddressServed } from '../stakeholders/withheld.js';
 import { encodeCursor } from './budget.js';
 import { cardPageLines, entityCard, HEADER_NAME_JSON, nodeCard, nodeLineRecover } from './cards.js';
 import { getEntity } from './entities.js';
@@ -47,7 +47,7 @@ import {
   sourceLabel, usableOnly, type ReadEnv, type ReadOutput, type Recover,
 } from './readCommon.js';
 import { narrowTo, notFound, type ScopeMode } from './scope.js';
-import { artifactChunks, canonicalArtifactId, servedChunkText, servedLine, servedTextState, type ServedTextState } from './texts.js';
+import { canonicalArtifactId, servedChunks, servedChunkText, servedLine, servedTextState, type ServedTextState } from './texts.js';
 import { fenceEvidence, redactServed, stripFences, stripSecretTail, treeSecrets } from './trust.js';
 // Planted-defect audits: a plant run reads the planted item's own field as planted (`env.overlay`).
 import { overlayIds, overlayText, profileField, stepObservationField } from '../learning/plants/overlay.js';
@@ -153,7 +153,7 @@ function quotePassage(env: ReadEnv, chunkId: string, quote: string): Recover | u
   const c = knowledgeRepos(env.store).chunks.get(chunkId);
   if (!c) return undefined;
   const q = squash(quote);
-  const all = artifactChunks(env.store, c.artifactId);
+  const all = servedChunks(env.store, c.artifactId, env.scope.readerTaskId);
   for (let n = 0; n <= MAX_AROUND; n++) {
     const text = all.filter((x) => x.seq >= c.seq - n && x.seq <= c.seq + n).map((x) => x.text).join('\n\n');
     if (squash(text).includes(q)) return { kind: 'expand_chunk', tool: 'expand', input: { id: chunkId, ...(n ? { around: n } : {}) } };
@@ -182,7 +182,7 @@ function evidenceItems(env: ReadEnv, b: Built, f: Finding): void {
     // Each verified quote is its own item, so the fact's cursor pages through all of them. A quote cut
     // because it is larger than a page is recovered by this request at it (`same_call`); `passage` is the
     // passage around it, given only when that call holds the whole quote.
-    for (const r of refsRows.filter((x) => x.artifactId === aid && x.quote)) {
+    for (const r of refsRows.filter((x) => x.artifactId === aid && x.quote && quoteServed(store, x, env.scope.readerTaskId))) {
       const passage = r.chunkId ? quotePassage(env, r.chunkId, r.quote!) : undefined;
       const q: Item = {
         type: 'quote', artifact_id: aid, ...(r.chunkId ? { chunk_id: r.chunkId } : {}),
@@ -343,7 +343,7 @@ function artifactBuilt(env: ReadEnv, a: Artifact, extra: Record<string, unknown>
 }
 
 function outlineItems(env: ReadEnv, b: Built, a: Artifact, upload: boolean): void {
-  for (const c of artifactChunks(env.store, a.id)) {
+  for (const c of servedChunks(env.store, a.id, env.scope.readerTaskId)) {
     const item: Item = { type: 'section', chunk_id: c.id, seq: c.seq, tokens: c.tokenEstimate };
     if (c.headingPath) item.heading = servedLine(env.store, env.scope.workspaceId, stripFences(c.headingPath), 160);
     if (c.locator) item.locator = c.locator;
@@ -415,13 +415,16 @@ function expandArtifact(env: ReadEnv, id: string): Built {
 // ---------------------------------------------------------------------------
 // chunks
 
-/** The artifact a chunk is served under: its canonical if in the tree and allowed, else such a duplicate. */
+/**
+ * The artifact a chunk is served under: its canonical if in the tree, allowed and served to the reader
+ * (`pageTextServed`), else such a duplicate.
+ */
 function chunkOwner(env: ReadEnv, chunk: TextChunk): Artifact | undefined {
   const { store } = env;
   const canonical = store.artifacts.get(chunk.artifactId);
   const dupIds = (store.db.prepare('SELECT artifact_id AS id FROM artifact_texts WHERE duplicate_of = ? ORDER BY rowid').all(chunk.artifactId) as Array<{ id: string }>).map((r) => r.id);
   for (const a of [canonical, ...dupIds.map((id) => store.artifacts.get(id))]) {
-    if (a && inTree(env, a.workspaceId) && (!env.slice || env.slice.artifactIds.has(a.id) || env.slice.ids.has(a.id))) {
+    if (a && inTree(env, a.workspaceId) && pageTextServed(store, a.id, env.scope.readerTaskId) && (!env.slice || env.slice.artifactIds.has(a.id) || env.slice.ids.has(a.id))) {
       if (readableById(env.scope, modeOf(env), artifactInNodeScope(store, env.scope, a.id))) return a;
     }
   }
@@ -431,7 +434,7 @@ function chunkOwner(env: ReadEnv, chunk: TextChunk): Artifact | undefined {
 function expandChunk(env: ReadEnv, id: string, around: number): Built {
   const { store } = env;
   const c = knowledgeRepos(store).chunks.get(id);
-  if (!c) throw expandNotFound(id);
+  if (!c || !chunkTextServed(store, c, env.scope.readerTaskId)) throw expandNotFound(id);
   const owner = chunkOwner(env, c);
   if (!owner) throw expandNotFound(id);
   const state = servedTextState(store, env.scope, owner.id, 'tree');
@@ -443,7 +446,7 @@ function expandChunk(env: ReadEnv, id: string, around: number): Built {
   const b = built(header, refs, state.uploadDerived);
   if (state.truncated) b.notes.push('the document was cut at the extraction cap (maxTextChars): only its start is indexed and served');
   const n = Math.max(0, Math.min(MAX_AROUND, Math.floor(around)));
-  for (const x of artifactChunks(store, owner.id).filter((x) => x.seq >= c.seq - n && x.seq <= c.seq + n)) {
+  for (const x of servedChunks(store, owner.id, env.scope.readerTaskId).filter((x) => x.seq >= c.seq - n && x.seq <= c.seq + n)) {
     b.items.push(passageItem(env, x, state.uploadDerived, owner.id));
   }
   return b;
@@ -752,15 +755,20 @@ function expandMention(env: ReadEnv, id: string): Built {
     ...(m.workspaceId !== ws ? { source: m.workspaceId } : {}),
     ...(b.upload ? { upload: true } : {}),
   };
-  const art: RetrievalResultRef[] = [{ id: m.artifactId, kind: 'artifact' }, ...(m.chunkId ? [{ id: m.chunkId, kind: 'chunk' }] : [])];
-  const passage = m.chunkId ? quotePassage(env, m.chunkId, m.quote) : undefined;
+  // The quote, the stored copy and its address are text of the copy: served only when the copy is (`pageTextServed`).
+  const served = quoteServed(store, m, env.scope.readerTaskId);
+  const address = served && m.sourceUrl !== undefined && sourceAddressServed(store, m.artifactId, m.sourceUrl, env.scope.readerTaskId) ? m.sourceUrl : undefined;
+  if (served) {
+    const art: RetrievalResultRef[] = [{ id: m.artifactId, kind: 'artifact' }, ...(m.chunkId ? [{ id: m.chunkId, kind: 'chunk' }] : [])];
+    const passage = m.chunkId ? quotePassage(env, m.chunkId, m.quote) : undefined;
+    push(b, {
+      type: 'quote', artifact_id: m.artifactId, ...(m.chunkId ? { chunk_id: m.chunkId } : {}),
+      text: fenceEvidence(m.artifactId, servedLine(store, ws, m.quote, CLAIM_MAX)), ...(passage ? { passage } : {}),
+    }, [...refs, ...art], upload);
+  }
   push(b, {
-    type: 'quote', artifact_id: m.artifactId, ...(m.chunkId ? { chunk_id: m.chunkId } : {}),
-    text: fenceEvidence(m.artifactId, servedLine(store, ws, m.quote, CLAIM_MAX)), ...(passage ? { passage } : {}),
-  }, [...refs, ...art], upload);
-  push(b, {
-    type: 'source', artifact_id: m.artifactId,
-    ...(m.sourceUrl ? { source_url: servedLine(store, ws, m.sourceUrl, 400) } : {}),
+    type: 'source',
+    ...(served ? { artifact_id: m.artifactId, ...(address ? { source_url: servedLine(store, ws, address, 400) } : {}) } : { withheld: true }),
     ...(m.publishedAt ? { published_at: m.publishedAt } : {}),
     ...(m.rating !== undefined ? { rating: m.rating } : {}),
     created_at: m.createdAt,
@@ -823,7 +831,7 @@ export function expansionServesOnlyPublic(env: ReadEnv, id: string): boolean {
   if (b.upload || b.items.some((i) => i.upload)) return false;
   if ([...b.headerRefs, ...b.items.flatMap((i) => i.refs)].some((r) => itemIsExcluded(store, r.id))) return false;
   if (piecesUploadDerived(store, [...b.headerPieces, ...b.items.flatMap((i) => i.pieces ?? [])])) return false;
-  return !id.startsWith('art_') || !artifactChunks(store, id).some((c) => c.uploadDerived === true);
+  return !id.startsWith('art_') || !servedChunks(store, id, env.scope.readerTaskId).some((c) => c.uploadDerived === true);
 }
 
 export type ReadArtifactMode = 'outline' | 'text' | 'image' | 'raw';
@@ -846,7 +854,7 @@ export function runReadArtifact(env: ReadEnv, files: ArtifactBytes, input: ReadA
       outlineItems(env, b, a, b.upload);
       return done();
     case 'text': {
-      const chunks = artifactChunks(store, a.id);
+      const chunks = servedChunks(store, a.id, env.scope.readerTaskId);
       if (!chunks.length) b.notes.push('no extracted text to serve for this artifact');
       for (const c of chunks) b.items.push(passageItem(env, c, b.upload, a.id));
       return done();

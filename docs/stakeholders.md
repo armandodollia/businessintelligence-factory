@@ -64,9 +64,21 @@ is taken from the URL). Besides that they may finish, answer review and read. Th
 anything and are never escalated.
 
 Those page copies are withheld with the research: while it is withheld they answer as unknown
-everywhere (knowledge search and pages, artifact links, gc, the export). When the same bytes were
+everywhere (knowledge search and pages, artifact links, gc, the export). Text quoted from them is
+withheld too, also when it was quoted while the copy was still served, by one check (`pageTextServed`)
+on every path: a finding's verified quotes in the reviewer and escalation prompts; a review mention's
+quote, stored copy and source address (reviewer prompt, `expand`, record search, the flow page, whose
+mention keeps its row and counts and says the quote is withheld, and the review quotes of a flow brief,
+which still counts and logs the mention); the page-change lines of `list_changes` and the orchestrator
+briefing; and the quote check of `save_finding` and `save_review_mentions`, which answers "not found"
+for such a copy. Runs of the task that captured the copy still read all of it. When the same bytes were
 also uploaded or captured by another task, that artifact stays served, but nothing of the private
-capture is shown with it, and what is shown comes from the served captures. The reviewer of this
+capture is shown with it (no label, entity link or flow from it), and what is shown comes from the
+served captures; a mention's source address that only a withheld capture recorded stays withheld. Background
+OCR still transcribes a withheld copy (it is processing of your own captured data through your configured
+provider); the transcription is withheld with the copy, also through another copy that shares its text
+layer (a text duplicate serves the shared text, never the canonical's transcription), and a quote verified
+in it follows the same rule. The reviewer of this
 task is given the same web rule as the worker.
 
 The company audit and filings prompts also capture public leadership, ownership and investor pages

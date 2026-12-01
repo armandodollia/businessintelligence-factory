@@ -18,7 +18,7 @@ import type { ArtifactText, ExtractionState, OcrState, TextChunk } from '../type
 import { servedIsUploadDerived } from './provenance.js';
 import { activeIds, notFound, type KnowledgeScope, type ScopeMode } from './scope.js';
 import { CONTENT_TRUST, fenceEvidence, redactRange, redactServed, treeSecrets } from './trust.js';
-import { artifactWithheld } from '../stakeholders/withheld.js'; // stakeholder personas
+import { chunkTextServed, pageTextServed } from '../stakeholders/withheld.js'; // stakeholder personas
 
 /** Cap on `artifact_texts.error` when stored and when served (chars, before the fence). */
 export const SERVED_ERROR_MAX_CHARS = 300;
@@ -45,6 +45,14 @@ export function artifactChunks(store: Store, artifactId: string): TextChunk[] {
   return knowledgeRepos(store)
     .chunks.list({ artifactId: canonicalArtifactId(store, artifactId) })
     .sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * The chunks of `artifactId`'s text a reader may be served (`artifactChunks` less what `chunkTextServed` holds back:
+ * a duplicate does not serve the transcription of a withheld canonical copy). `readerTaskId`: the reading run's task.
+ */
+export function servedChunks(store: Store, artifactId: string, readerTaskId?: string): TextChunk[] {
+  return artifactChunks(store, artifactId).filter((c) => chunkTextServed(store, c, readerTaskId));
 }
 
 /**
@@ -92,7 +100,7 @@ export function artifactVisible(store: Store, scope: KnowledgeScope, artifactId:
   const art = store.artifacts.get(artifactId);
   if (!art || !scope.treeIds.includes(art.workspaceId)) return false;
   // Stakeholder personas: a withheld page copy is unknown except to runs of the task that captured it.
-  if (artifactWithheld(store, artifactId, scope.readerTaskId)) return false;
+  if (!pageTextServed(store, artifactId, scope.readerTaskId)) return false;
   if (mode === 'tree') return true;
   const ids = new Set(activeIds(scope, mode));
   return knowledgeRepos(store).itemScopes.list({ itemKind: 'artifact', itemId: artifactId }).some((s) => ids.has(s.workspaceId));

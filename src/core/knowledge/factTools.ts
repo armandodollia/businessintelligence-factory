@@ -37,6 +37,7 @@ import { recordRetrieval } from './retrievalLog.js';
 import { inTree, notFound, setItemScopes, type KnowledgeScope } from './scope.js';
 import { capText, servedLine } from './texts.js';
 import { redactServed, stripFences } from './trust.js';
+import { chunkTextServed, pageTextServed } from '../stakeholders/withheld.js'; // stakeholder personas
 
 export type FactToolEnv = {
   store: Store;
@@ -98,11 +99,15 @@ const squash = (s: string) => normalizeText(s).replace(/\s+/g, ' ').trim();
  * `pending` artifact is extracted first (`ensureExtracted`, KS-1), else in memory with the KS-1a
  * library (nothing stored). `undefined` when there is no text (image, unsupported, empty, failed).
  */
-async function artifactText(env: FactToolEnv, artifactId: string): Promise<ArtifactTextView | undefined> {
+async function artifactText(env: FactToolEnv, artifactId: string, writerTaskId: string | undefined): Promise<ArtifactTextView | undefined> {
   const k = knowledgeRepos(env.store);
   const load = () => {
     const row = k.artifactTexts.get(artifactId);
-    const chunks = k.chunks.list({ artifactId: row?.duplicateOf ?? artifactId }).sort((a, b) => a.seq - b.seq);
+    // A duplicate does not lend the transcription of a canonical copy withheld from the writer (`chunkTextServed`).
+    const chunks = k.chunks
+      .list({ artifactId: row?.duplicateOf ?? artifactId })
+      .filter((c) => chunkTextServed(env.store, c, writerTaskId))
+      .sort((a, b) => a.seq - b.seq);
     return { row, chunks };
   };
   let { row, chunks } = load();
@@ -148,21 +153,26 @@ export type EvidenceRefInput = { artifact_id: string; chunk_id?: string | undefi
 export type VerifiedRef = Omit<FindingEvidence, 'findingId' | 'seq'>;
 
 /**
- * Checks `evidence_refs`: each artifact is in the caller's tree, a `chunk_id` belongs to it (or to
+ * Checks `evidence_refs`: each artifact is in the writer's tree and its text served to the writing task
+ * (`pageTextServed`), a `chunk_id` belongs to it (or to
  * its canonical text), and a `quote` occurs in its extracted text (whitespace-normalized
  * substring, fence sequences removed from both sides; the quote is kept without them). The quote's
  * chunk is re-resolved by search (the given `chunk_id` is only a hint).
  */
 export async function verifyEvidenceRefs(
   env: FactToolEnv,
-  workspaceId: string,
+  writer: { workspaceId: string; taskId?: string | undefined },
   refs: EvidenceRefInput[],
 ): Promise<{ ok: true; rows: VerifiedRef[] } | { ok: false; error: string }> {
+  const { workspaceId } = writer;
   const k = knowledgeRepos(env.store);
   const rows: VerifiedRef[] = [];
   for (const ref of refs) {
     const id = ref.artifact_id;
-    if (env.artifacts.exists(workspaceId, [id]).length) return { ok: false, error: `evidence_refs: artifact '${id}' not found` };
+    // A copy withheld from the writing task answers as unknown, so no quote check can probe its text.
+    if (env.artifacts.exists(workspaceId, [id]).length || !pageTextServed(env.store, id, writer.taskId)) {
+      return { ok: false, error: `evidence_refs: artifact '${id}' not found` };
+    }
     const row: VerifiedRef = { artifactId: id };
     if (ref.chunk_id !== undefined) {
       const canonical = k.artifactTexts.get(id)?.duplicateOf ?? id;
@@ -178,7 +188,7 @@ export async function verifyEvidenceRefs(
       // Stored text has its fence sequences removed (ingest), so a quote copied from the page is matched,
       // and kept, without them too: third-party text that contains `>>>` stays quotable.
       const quote = stripFences(given).trim();
-      const text = await artifactText(env, id);
+      const text = await artifactText(env, id, writer.taskId);
       if (!text) return { ok: false, error: `evidence_refs: artifact '${id}': ${NO_TEXT_ERROR}` };
       const q = squash(quote);
       if (!q || !squash(stripFences(text.text)).includes(q)) {
@@ -340,7 +350,7 @@ export async function saveFindingFact(
   const scope = factScope(store, ctx.workspaceId);
   let refs: VerifiedRef[] = [];
   if (input.evidence_refs?.length) {
-    const checked = await verifyEvidenceRefs(env, ctx.workspaceId, input.evidence_refs);
+    const checked = await verifyEvidenceRefs(env, ctx, input.evidence_refs);
     if (!checked.ok) return fail(checked.error);
     refs = checked.rows;
   }

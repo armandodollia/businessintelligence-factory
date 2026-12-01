@@ -224,7 +224,7 @@ describe('save_finding: relations, applies_to, evidence_refs', () => {
     expect(row!.quote).not.toMatch(/<<<|>>>/);
     expect(row!.quote).toContain('best onboarding');
     // Only fence sequences: nothing left to find.
-    const empty = await verifyEvidenceRefs({ store: env.store, artifacts: env.artifacts, config: defaultConfig } as never, 'R', [{ artifact_id: page.id, quote: '>>> <<<' }]);
+    const empty = await verifyEvidenceRefs({ store: env.store, artifacts: env.artifacts, config: defaultConfig } as never, { workspaceId: 'R' }, [{ artifact_id: page.id, quote: '>>> <<<' }]);
     expect(empty).toEqual({ ok: false, error: expect.stringMatching(/quote not found/) });
   });
 
@@ -248,7 +248,7 @@ describe('save_finding: relations, applies_to, evidence_refs', () => {
     expect((long as { error: string }).error).toMatch(/cite a shorter span or several quotes/);
     expect(env.store.findings.list({ claim: 'Pro costs $12 a seat' })).toHaveLength(0);
     // The check itself (also for callers that skip the tool schema).
-    const v = await verifyEvidenceRefs({ store: env.store, artifacts: env.artifacts, config: defaultConfig } as never, 'R', [{ artifact_id: page.id, quote: text.slice(0, 1300) }]);
+    const v = await verifyEvidenceRefs({ store: env.store, artifacts: env.artifacts, config: defaultConfig } as never, { workspaceId: 'R' }, [{ artifact_id: page.id, quote: text.slice(0, 1300) }]);
     expect(v).toEqual({ ok: false, error: expect.stringMatching(/at most 1200 characters: cite a shorter span or several quotes/) });
   });
 

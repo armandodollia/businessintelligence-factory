@@ -479,6 +479,19 @@ describe('Flows page', () => {
     expect(mention.querySelector('b')).toBeNull();
   });
 
+  it('a mention whose stored copy is withheld shows a note in place of its quote', async () => {
+    const d = detail();
+    const { quote: _q, sourceUrl: _u, artifactId: _a, ...rest } = d.mentions[0]!;
+    routes[`GET ${F}/flw_b`] = () => ({ ...d, mentions: [{ ...rest, quote: '', quoteWithheld: true }] });
+    await renderPage();
+    fireEvent.click(within(rowEl('flw_b')).getByRole('button', { name: 'open' }));
+    await screen.findByRole('heading', { name: 'Competitor B — Sign-up by email' });
+    const mention = document.querySelector('[data-mention="rvm_1"]') as HTMLElement;
+    expect(within(mention).getByText(/Quote withheld/)).toBeTruthy();
+    expect(mention.querySelector('pre')).toBeNull();
+    expect(within(mention).queryByRole('link', { name: 'source' })).toBeNull();
+  });
+
   it('a check answer can be corrected with a note and a reason', async () => {
     routes[`GET ${F}/flw_b`] = () => detail();
     routes[`POST ${F}/flw_b/checks`] = () => ({ check: {} });

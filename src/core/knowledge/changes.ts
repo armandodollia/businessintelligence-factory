@@ -23,6 +23,7 @@ import { artifactVisibleSql, day, factVisibleSql, isoDateInput, usableOnly, visP
 import { notFound, type KnowledgeScope, type ScopeMode } from './scope.js';
 import { servedLine } from './texts.js';
 import { factUsableSql } from './usable.js';
+import { pageTextServedSql } from '../stakeholders/withheld.js'; // stakeholder personas
 
 export type ChangesInput = { since?: string; runId?: string; entityId?: string; scope?: ScopeMode; cursor?: string };
 
@@ -144,7 +145,8 @@ export function listChanges(env: ReadEnv, view: KnowledgeScope, input: Omit<Chan
     });
   }
 
-  // Changed pages that current facts cite: a later capture of the same URL (in the window) with other text.
+  // Changed pages that current facts cite: a later capture of the same URL (in the window) with other text. Both the
+  // newer capture and the cited one must be served: the line names the cited copy, its address and the facts citing it.
   const pages = store.db
     .prepare(
       `SELECT DISTINCT a.id AS cited, n.id AS newer, n.captured_at AS at FROM findings f, json_each(f.evidence) ev
@@ -153,7 +155,7 @@ export function listChanges(env: ReadEnv, view: KnowledgeScope, input: Omit<Chan
          JOIN artifacts n ON n.url_key = a.url_key AND n.id <> a.id AND n.captured_at > a.captured_at
          JOIN artifact_texts tn ON tn.artifact_id = n.id
        WHERE ${factUsableSql('f')} AND ${factVisibleSql('f')} ${entityWhere}
-         AND a.url_key IS NOT NULL AND n.captured_at >= :since AND ${artifactVisibleSql('n')}
+         AND a.url_key IS NOT NULL AND n.captured_at >= :since AND ${artifactVisibleSql('n')} AND ${pageTextServedSql('a.id')}
          AND ta.content_sha256 IS NOT NULL AND tn.content_sha256 IS NOT NULL
          AND COALESCE((SELECT d.content_sha256 FROM artifact_texts d WHERE d.artifact_id = ta.duplicate_of), ta.content_sha256)
           <> COALESCE((SELECT d.content_sha256 FROM artifact_texts d WHERE d.artifact_id = tn.duplicate_of), tn.content_sha256)

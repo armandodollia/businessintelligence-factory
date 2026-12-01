@@ -184,7 +184,8 @@ function briefOf(store: Store, workspaceId: string, flow: Flow, detail: 'broad' 
     const m = r.reviewMentions.get(q.id);
     if (m) shown.push({ id: m.artifactId, kind: 'artifact' }, ...(m.chunkId ? [{ id: m.chunkId, kind: 'chunk' }] : []));
   }
-  for (const q of digest.quotes) shown.push({ id: q.id, kind: 'review_mention' });
+  // Every mention the counts rest on, shown or not: one from an upload-derived copy makes the run upload-exposed.
+  for (const id of digest.mentionIds) shown.push({ id, kind: 'review_mention' });
   for (const a of answers) for (const id of a.mentionRefs) shown.push({ id, kind: 'review_mention' });
   const unique = [...new Map(shown.map((x) => [x.id, x])).values()];
   return { label: flow.id, text, shown: unique, uploadDerived: unique.some((x) => itemIsUploadDerived(store, x.id)), pieces };

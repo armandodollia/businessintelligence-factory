@@ -28,6 +28,7 @@ import { sanitizeBlocks, sanitizeError, type IngestDeps } from '../ingest.js';
 import type { OcrPageText, OcrReadResult, OcrReader, OcrRequest } from './haiku.js';
 import { registerOcr, unregisterOcr, type OcrSink } from './registry.js';
 import { imageMediaType, planOcr, type OcrPlan } from './rules.js';
+import { ocrLocator } from './locator.js';
 
 export { ocrTotals, type OcrTotals } from './totals.js';
 
@@ -143,7 +144,7 @@ export async function runOcr(deps: IngestDeps, artifactId: string, reader: OcrRe
 
     const blocks: Block[] = read
       .sort((a, b) => a.page - b.page)
-      .map((p) => ({ headingPath: '', locator: plan.target === 'image' ? 'image (ocr)' : `page ${p.page} (ocr)`, text: p.text }));
+      .map((p) => ({ headingPath: '', locator: ocrLocator(plan.target === 'image' ? 'image' : `page ${p.page}`), text: p.text }));
     const sanitized = sanitizeBlocks(store, workspaceId, blocks);
     if (plan.target === 'pdf' && plan.leftOut > 0) {
       problems.push(`${plan.leftOut} more pages need reading (over maxPages ${settings.ocr.maxPages})`);

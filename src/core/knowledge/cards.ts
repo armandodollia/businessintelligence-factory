@@ -35,6 +35,7 @@ import { encodeCursor } from './budget.js';
 import { boundedText, laterPageNeed } from './paging.js';
 import { servedLine } from './texts.js';
 import { factUsableSql, outputUsableSql } from './usable.js';
+import { captureServedSql } from '../stakeholders/withheld.js'; // stakeholder personas
 
 export type CardLine = {
   text: string; refs: RetrievalResultRef[]; upload: boolean;
@@ -252,7 +253,7 @@ function flowLines(env: ReadEnv, view: KnowledgeScope, mode: ScopeMode, group: s
   const rows = env.store.db
     .prepare(
       `SELECT cap.id AS cap, cap.flow AS flow, cap.step AS step, cap.captured_at AS at, a.id AS art FROM artifact_captures cap JOIN artifacts a ON a.id = cap.artifact_id
-       WHERE cap.entity_id IN (SELECT value FROM json_each(:grp)) AND cap.flow IS NOT NULL AND ${artifactVisibleSql('a')}
+       WHERE cap.entity_id IN (SELECT value FROM json_each(:grp)) AND cap.flow IS NOT NULL AND ${artifactVisibleSql('a')} AND ${captureServedSql('cap')}
        ORDER BY cap.captured_at DESC, cap.rowid DESC`,
     )
     .all({ grp: JSON.stringify(group), ...visParams(view, mode) }) as Array<{ cap: string; flow: string; step: number | null; at: string; art: string }>;

@@ -32,6 +32,8 @@ import type { Store } from '../store/db.js';
 import type { AgentRun, Decision, Task, UserRequest } from '../types.js';
 import { isHidden, stakeholderPersonas } from './personas.js';
 import { councilRoundTaskId } from '../council/store.js'; // review council
+import { urlKey } from '../knowledge/extract/urlKey.js';
+import { isOcrLocator, OCR_LOCATOR_MARK } from '../knowledge/ocr/locator.js';
 
 /** What a withheld task shows. */
 export type WithheldTask = Pick<Task, 'id' | 'workspaceId' | 'runId' | 'phase' | 'type' | 'status' | 'round' | 'model' | 'createdAt'> &
@@ -102,6 +104,65 @@ export function artifactWithheld(store: Store, artifactId: string, readerTaskId?
   if (!row?.w) return false;
   if (!readerTaskId) return true;
   return store.db.prepare('SELECT 1 FROM artifact_captures WHERE artifact_id = ? AND task_id = ? LIMIT 1').get(artifactId, readerTaskId) === undefined;
+}
+
+/**
+ * Whether stored text of page copy `artifactId` is served to a reader: its text, a quote of it (a finding's verified
+ * quote, a review mention), its captions and its source address. False when the copy is withheld from that reader
+ * (`artifactWithheld`), also for text quoted while it was still served. The one check of every path that serves such
+ * text. `readerTaskId`: the reading run's task (a run of a task that captured the copy reads it); none for the user.
+ */
+export function pageTextServed(store: Store, artifactId: string, readerTaskId?: string): boolean {
+  return !artifactWithheld(store, artifactId, readerTaskId);
+}
+
+/** SQL (0/1): `pageTextServed` for the artifact id in column `col`, with no reader (queries: search, page changes). */
+export const pageTextServedSql = (col: string): string =>
+  `NOT EXISTS (SELECT 1 FROM artifacts pts WHERE pts.id = ${col} AND ${artifactWithheldSql('pts')})`;
+
+/**
+ * Whether the text of chunk `chunk` may be served to a reader, through whichever copy shares it: a text duplicate
+ * serves its canonical's chunks, and the text layer is the same in every copy, but a transcription (two-pass OCR) is
+ * of the canonical's own file, so it is served only as that copy is (`pageTextServed`).
+ */
+export function chunkTextServed(store: Store, chunk: { artifactId: string; locator?: string | undefined }, readerTaskId?: string): boolean {
+  return !isOcrLocator(chunk.locator) || pageTextServed(store, chunk.artifactId, readerTaskId);
+}
+
+/** SQL (0/1): `chunkTextServed` of chunk row `c`, with no reader. */
+export const chunkTextServedSql = (c: string): string =>
+  `(COALESCE(${c}.locator, '') NOT LIKE '%${OCR_LOCATOR_MARK}' OR ${pageTextServedSql(`${c}.artifact_id`)})`;
+
+/**
+ * Whether a quote of stored page text may be served to a reader: its copy is served (`pageTextServed`) and so is the
+ * passage it was verified in (`chunkTextServed`: a quote of a transcription follows the copy it was transcribed from).
+ */
+export function quoteServed(store: Store, quote: { artifactId: string; chunkId?: string | undefined }, readerTaskId?: string): boolean {
+  if (!pageTextServed(store, quote.artifactId, readerTaskId)) return false;
+  if (!quote.chunkId) return true;
+  const chunk = store.db.prepare('SELECT artifact_id AS artifactId, locator FROM chunks WHERE id = ?').get(quote.chunkId) as
+    | { artifactId: string; locator: string | null }
+    | undefined;
+  return !chunk || chunkTextServed(store, { artifactId: chunk.artifactId, locator: chunk.locator ?? undefined }, readerTaskId);
+}
+
+/** SQL (0/1): `quoteServed` of the quote in columns `artifactCol` / `chunkCol`, with no reader. */
+export const quoteServedSql = (artifactCol: string, chunkCol: string): string =>
+  `(${pageTextServedSql(artifactCol)} AND NOT EXISTS (SELECT 1 FROM chunks qsc WHERE qsc.id = ${chunkCol} AND NOT ${chunkTextServedSql('qsc')}))`;
+
+/**
+ * Whether a source address of copy `artifactId` (a review mention's) may be served to a reader: the copy is served, and
+ * the address is not one only a withheld capture of it recorded. A public capture can make a copy served later; the
+ * address private research recorded stays withheld unless a served capture has it too.
+ */
+export function sourceAddressServed(store: Store, artifactId: string, address: string, readerTaskId?: string): boolean {
+  if (!pageTextServed(store, artifactId, readerTaskId)) return false;
+  const key = urlKey(address);
+  const captures = store.db.prepare('SELECT task_id AS taskId, source_url AS url, url_key AS key FROM artifact_captures WHERE artifact_id = ?').all(artifactId) as
+    Array<{ taskId: string | null; url: string | null; key: string | null }>;
+  const recorded = captures.filter((c) => c.url === address || (key !== undefined && c.key === key));
+  const served = (c: { taskId: string | null }) => !captureWithheld(store, c.taskId ?? undefined, readerTaskId);
+  return !recorded.length || recorded.some(served);
 }
 
 export function withholding(store: Store): Withholding {

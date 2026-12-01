@@ -437,6 +437,16 @@ describe('ranking round', () => {
     for (let i = 0; i < BRIEF_QUOTES.broad; i++) a.mention(a.flows[1]!.subjectEntityId, a.pub.id, 'negative', i);
     a.mention(a.flows[1]!.subjectEntityId, 'art_up', 'positive', 99);
     expect(await a.exposed()).toBe(true);
+    // A counted mention whose stored copy is withheld (private research) and upload-derived: not quoted, still logged.
+    const w2 = world();
+    const own = w2.w.store.tasks.insert({
+      id: newId('tsk'), workspaceId: 'ws_a', runId: 'rrun_own', phase: 'stakeholders', type: 'own_stakeholders', brief: 'b',
+      model: { provider: 'claude', model: 'sonnet' }, needsBrowser: false, acceptanceCriteria: [], status: 'running', round: 1, createdAt: T0,
+    });
+    const copy = w2.w.artifacts.save({ workspaceId: 'ws_a', kind: 'text', mime: 'text/plain', bytes: 'private reviews', taskId: own.id } as never);
+    w2.w.store.db.prepare('UPDATE artifacts SET upload_derived = 1 WHERE id = ?').run(copy.id);
+    w2.mention(w2.flows[1]!.subjectEntityId, copy.id, 'positive', 7);
+    expect(await w2.exposed()).toBe(true);
     // Answers: an audience-dependent answer of Acme's flow cites an upload-derived mention (on no flow's counts).
     const b = world();
     const up = b.mention(b.flows[1]!.subjectEntityId, 'art_up', 'positive', 1, false);

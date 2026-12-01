@@ -125,9 +125,13 @@ export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; 
         {d.mentions.length === 0 && <p className="small muted">No review found for this flow.</p>}
         {d.mentions.map((m) => (
           <div key={m.id} className="feedback" data-mention={m.id}>
-            <blockquote className="evidence-text">
-              <pre>{m.quote}</pre>
-            </blockquote>
+            {m.quoteWithheld ? (
+              <p className="small muted">Quote withheld: its stored copy is private stakeholder research.</p>
+            ) : (
+              <blockquote className="evidence-text">
+                <pre>{m.quote}</pre>
+              </blockquote>
+            )}
             <div className="small muted">
               {SOURCE_WORDS[m.sourceType] ?? m.sourceType}
               {m.sourceUrl && (

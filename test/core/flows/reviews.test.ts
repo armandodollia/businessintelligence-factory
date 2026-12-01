@@ -146,7 +146,7 @@ describe('review mentions and review-answered checks', () => {
     expect(m!.attributionConfidence).toBe(0);
     expect(mentionCounts(m!, SETTINGS, NOW)).toBe(false);
     expect(mentionsFor(store, 'R', { subjectEntityId: flow.subjectEntityId, flowTypeId: flow.flowTypeId })).toEqual([]);
-    expect(reviewDigest(store, flow, SETTINGS, NOW)).toEqual({ total: 0, negative: 0, counted: 0, quotes: [] });
+    expect(reviewDigest(store, flow, SETTINGS, NOW)).toEqual({ total: 0, negative: 0, counted: 0, mentionIds: [], quotes: [] });
   });
 
   it('three counting negative mentions make a reviews check reported_problem; two leave it no_signal', async () => {
@@ -180,6 +180,26 @@ describe('review mentions and review-answered checks', () => {
     expect(before.filter((c) => c.origin === 'reviews').map((c) => c.answer).every((x) => x === 'no_signal' || x === 'reported_problem')).toBe(true);
     expect(reviewDigest(store, flow, SETTINGS, NOW)).toMatchObject({ total: 5, negative: 3, counted: 5 });
     expect(reviewDigest(store, flow, SETTINGS, NOW).quotes.map((q) => q.quote)).toContain(SESSION_COMPLAINTS[2]);
+  });
+
+  it('a quote of a stored copy that became withheld (private research) leaves the digest; the counts stay (council round 3)', async () => {
+    const flow = flowOf('sign_in');
+    store.tasks.insert({
+      id: 'tsk_own', workspaceId: 'R', runId: 'rrun_1', phase: 'stakeholders', type: 'own_stakeholders', brief: 'b', model: { provider: 'claude', model: 'sonnet' },
+      needsBrowser: false, acceptanceCriteria: [], status: 'verified', round: 1, createdAt: T0,
+    });
+    const copy = artifacts.save({
+      workspaceId: 'R', kind: 'text', mime: 'text/plain', taskId: 'tsk_own',
+      bytes: `Reviews of Acme\n\n${SESSION_COMPLAINTS.join('\n\n')}`,
+    } as Parameters<ArtifactStore['save']>[0]);
+    await save(sessionMentions(copy, 3));
+    expect(reviewDigest(store, flow, SETTINGS, NOW).quotes).toHaveLength(3);
+    // The node gains a hidden stakeholder: the own-stakeholder research's page copies are withheld from then on.
+    store.personas.insert({
+      id: 'per_cfo', workspaceId: 'R', slug: 'stk-cfo', segment: 'CFO', profile: {}, agentMdPath: '/tmp/x.md', version: 1, kind: 'stakeholder',
+      stakeholderType: 'leader', subjectKind: 'own', status: 'verified', disclosure: 'hidden',
+    } as never);
+    expect(reviewDigest(store, flow, SETTINGS, NOW)).toMatchObject({ total: 3, negative: 3, quotes: [] });
   });
 
   it('old and low-confidence mentions are stored but do not count', async () => {

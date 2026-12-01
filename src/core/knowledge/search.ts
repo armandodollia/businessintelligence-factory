@@ -37,6 +37,7 @@ import {
 import { scopeRank, type KnowledgeScope, type ScopeMode } from './scope.js';
 import { chunkSnippet, servedLine, SNIPPET_MAX_CHARS } from './texts.js';
 import { factUsableSql, outputUsableSql } from './usable.js';
+import { captureServedSql, chunkTextServedSql, quoteServedSql } from '../stakeholders/withheld.js'; // stakeholder personas
 
 export const SEARCH_KINDS = ['fact', 'passage', 'artifact', 'entity', 'record'] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
@@ -247,7 +248,7 @@ function searchPassages(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
     params.since = c.input.since;
   }
   if (c.group) {
-    extra.push('EXISTS (SELECT 1 FROM artifact_captures cap WHERE cap.artifact_id = a.id AND cap.entity_id IN (SELECT value FROM json_each(:grp)))');
+    extra.push(`EXISTS (SELECT 1 FROM artifact_captures cap WHERE cap.artifact_id = a.id AND cap.entity_id IN (SELECT value FROM json_each(:grp)) AND ${captureServedSql('cap')})`);
     params.grp = JSON.stringify(c.group);
   }
   // The artifact a chunk is served under: the canonical if visible, else the oldest visible duplicate.
@@ -269,7 +270,7 @@ function searchPassages(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
              END
            ) AS shown
          FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid
-         WHERE chunks_fts MATCH :q
+         WHERE chunks_fts MATCH :q AND ${chunkTextServedSql('c')}
        ) WHERE shown IS NOT NULL ORDER BY score, rid LIMIT :lim`,
     )
     .all(params) as Array<{ id: string; score: number; shown: string }>;
@@ -304,7 +305,7 @@ function searchArtifacts(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {
     params.since = c.input.since;
   }
   if (c.group) {
-    where.push('EXISTS (SELECT 1 FROM artifact_captures cap WHERE cap.artifact_id = a.id AND cap.entity_id IN (SELECT value FROM json_each(:grp)))');
+    where.push(`EXISTS (SELECT 1 FROM artifact_captures cap WHERE cap.artifact_id = a.id AND cap.entity_id IN (SELECT value FROM json_each(:grp)) AND ${captureServedSql('cap')})`);
     params.grp = JSON.stringify(c.group);
   }
   let rows: Array<{ id: string; score: number }>;
@@ -411,7 +412,11 @@ const RECORD_TABLES = [
     table: 'flows', type: 'flow', cols: ['name', 'goal', 'notable'], usable: outputUsableSql('r'), title: 'name',
     entityCols: ['subject_entity_id', 'entity_id'], always: `r.lifecycle = 'current'`,
   },
-  { table: 'review_mentions', type: 'review_mention', cols: ['quote'], usable: '1', title: 'quote', entityCols: ['subject_entity_id'] },
+  // A mention is its stored copy's text: never matched, ranked or shown when the quote is withheld (`quoteServedSql`).
+  {
+    table: 'review_mentions', type: 'review_mention', cols: ['quote'], usable: '1', title: 'quote', entityCols: ['subject_entity_id'],
+    always: quoteServedSql('r.artifact_id', 'r.chunk_id'),
+  },
 ] as const satisfies ReadonlyArray<{ table: string; type: string; cols: readonly string[]; usable: string; title: string; entityCols: readonly string[]; always?: string }>;
 
 function searchRecords(c: Ctx, terms: string[], op: 'AND' | 'OR'): Ranked[] {

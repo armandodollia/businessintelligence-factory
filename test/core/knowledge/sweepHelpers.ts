@@ -276,7 +276,7 @@ export async function sweepWorld(opened: Store[]) {
   }
   // s8: quotes across the boundary of chunks 0 and 1 — one verified at the cap, one legacy (1990 characters).
   const span = (n: number) => `${chunks[0]!.text.slice(-700)}\n\n${chunks[1]!.text.slice(0, 1300)}`.slice(0, n);
-  const v = await verifyEvidenceRefs({ store: t.store, artifacts: t.artifacts, config: t.config } as never, 'ws_a', [{ artifact_id: a.id, chunk_id: chunks[0]!.id, quote: span(1150) }]);
+  const v = await verifyEvidenceRefs({ store: t.store, artifacts: t.artifacts, config: t.config } as never, { workspaceId: 'ws_a' }, [{ artifact_id: a.id, chunk_id: chunks[0]!.id, quote: span(1150) }]);
   if (!v.ok) throw new Error(v.error);
   k.findingEvidence.insert({ findingId: F.id, seq: 10, ...v.rows[0]! });
   k.findingEvidence.insert({ findingId: F.id, seq: 11, artifactId: a.id, chunkId: chunks[0]!.id, quote: span(1990) });

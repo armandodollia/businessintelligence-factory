@@ -78,7 +78,7 @@ describe('review findings at dadcd82', () => {
     const chunks = k.chunks.list({ artifactId: a.id }).sort((x, y) => x.seq - y.seq);
     const quote = `${chunks[0]!.text.slice(-500)}\n\n${chunks[1]!.text.slice(0, 600)}`;
     expect(squash(chunks[0]!.text).includes(squash(quote))).toBe(false);
-    const v = await verifyEvidenceRefs({ store: t.store, artifacts: t.artifacts, config: t.config } as never, 'ws_a', [{ artifact_id: a.id, chunk_id: chunks[0]!.id, quote }]);
+    const v = await verifyEvidenceRefs({ store: t.store, artifacts: t.artifacts, config: t.config } as never, { workspaceId: 'ws_a' }, [{ artifact_id: a.id, chunk_id: chunks[0]!.id, quote }]);
     if (!v.ok) throw new Error(v.error);
     const f = t.fact('ws_a', 'Pricing claim', { evidence: [a.id] });
     k.findingEvidence.insert({ findingId: f.id, seq: 0, ...v.rows[0]! });

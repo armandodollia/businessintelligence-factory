@@ -19,7 +19,7 @@ import { activeIds, type KnowledgeScope, type ScopeMode } from './scope.js';
 import { artifactVisible, canonicalArtifactId, capText } from './texts.js';
 import { FENCE_CLOSE, FENCE_OPEN } from './trust.js';
 import { holdsInternal } from '../stakeholders/kinds.js'; // stakeholder positions
-import { artifactWithheldSql } from '../stakeholders/withheld.js'; // stakeholder personas
+import { artifactWithheldSql, captureServedSql } from '../stakeholders/withheld.js'; // stakeholder personas
 import type { Entity, EntityKind, Persona, Relation, RelationSourceKind, RelationType } from '../types.js';
 import { getEntity } from './entities.js';
 import { SOURCE_TABLES, sourceUsableSql, sourceVisibleSql } from './usable.js';
@@ -418,7 +418,7 @@ export function entityVisibleIn(store: Store, view: KnowledgeScope, mode: ScopeM
       hit(`SELECT 1 FROM ${t} r WHERE r.entity_id IN (SELECT value FROM json_each(:grp)) AND ${recordVisibleSql('r')} LIMIT 1`, { ids: p.ids, grp: p.grp }),
     ) ||
     hit(`SELECT 1 FROM artifact_captures cap JOIN artifacts a ON a.id = cap.artifact_id
-         WHERE cap.entity_id IN (SELECT value FROM json_each(:grp)) AND ${artifactVisibleSql('a')} LIMIT 1`, p)
+         WHERE cap.entity_id IN (SELECT value FROM json_each(:grp)) AND ${artifactVisibleSql('a')} AND ${captureServedSql('cap')} LIMIT 1`, p)
   );
 }
 

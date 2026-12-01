@@ -345,6 +345,52 @@ describe('actions record a feedback event with the configured actor', () => {
     expect(listFeedback(s.store, { kind: 'checklist_decision' })).toHaveLength(1);
   });
 
+  it('a mention whose stored copy is withheld keeps its row and counts, without its quote, copy or address (council Q2)', async () => {
+    const s = setup();
+    const own = s.store.tasks.insert({
+      id: 'tsk_own', workspaceId: 'ws_a', runId: 'rrun_own', phase: 'stakeholders', type: 'own_stakeholders', brief: 'b',
+      model: { provider: 'claude', model: 'sonnet' }, needsBrowser: false, acceptanceCriteria: [], status: 'running', round: 1, createdAt: T0,
+    });
+    const copy = s.artifacts.save({ workspaceId: 'ws_a', kind: 'text', mime: 'text/plain', bytes: 'The CFO hates the sign-up form', taskId: own.id } as never);
+    const quote = 'The CFO hates the sign-up form';
+    const hidden = flowRepos(s.store).reviewMentions.insert({
+      id: 'rvm_private', workspaceId: 'ws_a', rootWorkspaceId: 'ws_a', subjectEntityId: s.globex.subjectEntityId, sourceType: 'forum',
+      sourceUrl: 'https://private.example/cfo', artifactId: copy.id, quote, quoteHash: 'h_private', polarity: 'negative', flowTypeId: s.typeId,
+      attributionConfidence: 0.9, publishedAt: '2026-10-01T00:00:00.000Z', createdAt: T0,
+    });
+    const detail = await s.get(s.f(`/${s.globex.id}`));
+    const served = (detail.body as { mentions: Array<Record<string, unknown>> }).mentions.find((m) => m.id === hidden.id)!;
+    expect(served).toMatchObject({ id: hidden.id, polarity: 'negative', quote: '', quoteWithheld: true });
+    expect(JSON.stringify(detail.body)).not.toContain(quote);
+    for (const key of ['sourceUrl', 'artifactId', 'chunkId', 'quoteHash']) expect(served[key], key).toBeUndefined();
+    const corrected = await s.call('POST', s.f(`/mentions/${hidden.id}/attribution`), { flowTypeKey: 'sign_up', reason: 'It is about sign-up' });
+    expect(corrected.status).toBe(200);
+    expect(JSON.stringify(corrected.body)).not.toContain(quote);
+    expect(corrected.body).toMatchObject({ id: hidden.id, quoteWithheld: true });
+    expect(corrected.body.quoteHash).toBeUndefined();
+  });
+
+  it('a mention keeps an address only a withheld capture recorded out of the flow page once a public capture shares its copy (R3)', async () => {
+    const s = setup();
+    s.store.tasks.insert({
+      id: 'tsk_own', workspaceId: 'ws_a', runId: 'rrun_own', phase: 'stakeholders', type: 'own_stakeholders', brief: 'b',
+      model: { provider: 'claude', model: 'sonnet' }, needsBrowser: false, acceptanceCriteria: [], status: 'running', round: 1, createdAt: T0,
+    });
+    const bytes = 'The CFO hates the sign-up form';
+    const copy = s.artifacts.save({ workspaceId: 'ws_a', kind: 'text', mime: 'text/plain', bytes, taskId: 'tsk_own', sourceUrl: 'https://private.example/cfo' } as never);
+    s.artifacts.save({ workspaceId: 'ws_a', kind: 'text', mime: 'text/plain', bytes, sourceUrl: 'https://public.example/forum' } as never);
+    const m = flowRepos(s.store).reviewMentions.insert({
+      id: 'rvm_shared', workspaceId: 'ws_a', rootWorkspaceId: 'ws_a', subjectEntityId: s.globex.subjectEntityId, sourceType: 'forum',
+      sourceUrl: 'https://private.example/cfo', artifactId: copy.id, quote: bytes, quoteHash: 'h_shared', polarity: 'negative', flowTypeId: s.typeId,
+      attributionConfidence: 0.9, publishedAt: '2026-10-01T00:00:00.000Z', createdAt: T0,
+    });
+    const detail = await s.get(s.f(`/${s.globex.id}`));
+    const served = (detail.body as { mentions: Array<Record<string, unknown>> }).mentions.find((x) => x.id === m.id)!;
+    expect(served).toMatchObject({ quote: bytes, artifactId: copy.id });
+    expect(served.sourceUrl).toBeUndefined();
+    expect(JSON.stringify(detail.body)).not.toContain('private.example');
+  });
+
   it('POST /flows/mentions/:mentionId/attribution', async () => {
     const s = setup();
     const res = await s.call('POST', `/api/workspaces/ws_a/flows/mentions/${s.m.id}/attribution`, { flowTypeKey: 'sign_up', checkKey: 'dead_ends', reason: 'It is about a dead end' });

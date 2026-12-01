@@ -18,7 +18,7 @@ import { maxReasserts, recordReviewRound, recordRevisionResponses, reviewerDispu
 import { workerSystemPrompt, reviewerSystemPrompt } from './systemPrompts.js';
 import { formerColleagues, stakeholderTaskSection } from '../stakeholders/personas.js'; // stakeholder personas
 import { holdsInternal } from '../stakeholders/kinds.js';
-import { artifactWithheld } from '../stakeholders/withheld.js';
+import { pageTextServed, quoteServed, sourceAddressServed } from '../stakeholders/withheld.js';
 import { defaultConfig } from '../config/schema.js'; // KS-2
 import { liveObservations, reviewFactContext, type ReviewFactContext } from '../knowledge/factReview.js'; // KS-2
 import { inSlice, type ReviewSlice } from '../knowledge/readCommon.js'; // KS-4
@@ -73,7 +73,7 @@ const OUTPUT_TEXT = 1500;
 export type ReviewContext = {
   /** Evidence artifact ids of the task's current outputs (transitively) that its reviewer can read. */
   evidence: string[];
-  /** Evidence ids of those outputs held back from its reviewer (another task's withheld page copies: `artifactWithheld`). */
+  /** Evidence ids of those outputs held back from its reviewer (another task's withheld page copies: `pageTextServed`). */
   withheld: string[];
   /** Prompt section with the content of the task's submitted outputs (empty when it has none). */
   outputs: string;
@@ -223,10 +223,12 @@ export function reviewContext(
     return { text: shown.text, refs, upload: refs.some((r) => itemIsUploadDerived(store, r.id)) || piecesUploadDerived(store, shown.pieces), pieces: shown.pieces };
   }));
   add('Review mentions saved by this task', mentions.map((m) => {
-    const shown = mentionReviewText(store, ws, m);
+    const served = quoteServed(store, m, task.id);
+    const shown = mentionReviewText(store, ws, m, served && m.sourceUrl !== undefined && sourceAddressServed(store, m.artifactId, m.sourceUrl, task.id)
+      ? { address: m.sourceUrl } : served ? {} : undefined);
     return {
       text: shown.text,
-      refs: [{ id: m.id, kind: 'review_mention' }, { id: m.artifactId, kind: 'artifact' }],
+      refs: [{ id: m.id, kind: 'review_mention' }, ...(served ? [{ id: m.artifactId, kind: 'artifact' }] : [])],
       upload: itemIsUploadDerived(store, m.id) || piecesUploadDerived(store, shown.pieces), pieces: shown.pieces,
     };
   }));
@@ -251,7 +253,7 @@ export function reviewContext(
   if (knowledge.section) sections.push(knowledge.section);
   // --- end KS-2 ---
   // What the readers hold back from this task's runs is neither offered nor in the slice (`reviewSlice`).
-  const withheld = [...ids].filter((id) => artifactWithheld(store, id, task.id));
+  const withheld = [...ids].filter((id) => !pageTextServed(store, id, task.id));
   return {
     evidence: [...ids].filter((id) => !withheld.includes(id)),
     withheld,
@@ -364,16 +366,22 @@ function flowReviewText(store: Store, ws: string, f: Flow, steps: FlowStep[]): {
   return { text: out.join('\n'), pieces };
 }
 
-/** One review mention for the reviewer: polarity, quote, source and attribution; with its subject's name as a piece. */
-function mentionReviewText(store: Store, ws: string, m: ReviewMention): { text: string; pieces: ServedPiece[] } {
+/**
+ * One review mention for the reviewer: polarity, quote, source and attribution; with its subject's name as a piece.
+ * `copy`: what of its stored copy is served to the task (`quoteServed`: the quote and copy id; `sourceAddressServed`:
+ * the address), none when withheld.
+ */
+function mentionReviewText(store: Store, ws: string, m: ReviewMention, copy: { address?: string } | undefined): { text: string; pieces: ServedPiece[] } {
   const line = (text: string, n: number) => servedLine(store, ws, text, n);
   const subject = knowledgeRepos(store).entities.get(m.subjectEntityId);
   const type = m.flowTypeId ? flowRepos(store).flowTypes.get(m.flowTypeId) : undefined;
   const attribution = type ? `flow type ${type.key}${m.checkKey ? `, check ${m.checkKey}` : ''}, confidence ${m.attributionConfidence}` : 'subject only';
+  const quote = copy ? `"${line(m.quote, OUTPUT_TEXT)}"` : '(quote withheld: its stored copy is private research)';
+  const source = copy ? `; stored copy ${m.artifactId}${copy.address ? `, ${line(copy.address, 300)}` : ''}` : '';
   const text =
-    `- [${m.id}] ${line(subject?.name ?? m.subjectEntityId, 200)}: [${m.polarity}] "${line(m.quote, OUTPUT_TEXT)}" ` +
+    `- [${m.id}] ${line(subject?.name ?? m.subjectEntityId, 200)}: [${m.polarity}] ${quote} ` +
     `(${m.sourceType}${m.publishedAt ? `, ${m.publishedAt.slice(0, 10)}` : ', undated'}${m.rating !== undefined ? `, rating ${m.rating}` : ''}; ` +
-    `${attribution}; stored copy ${m.artifactId}${m.sourceUrl ? `, ${line(m.sourceUrl, 300)}` : ''})`;
+    `${attribution}${source})`;
   return { text, pieces: subject ? [entityNamePiece(store, subject.id, subject.name)] : [] };
 }
 
@@ -922,7 +930,7 @@ export function reviewSlice(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<Res
   for (const r of outputs.recommendations) if (current.has(r.id)) for (const f of r.findingIds) ids.add(f);
   for (const h of outputs.hypotheses) if (current.has(h.id)) for (const e of h.evidence) ids.add(e);
   for (const m of taskMentions(store, task)) ids.add(m.id); // flow records
-  for (const id of ids) if (artifactWithheld(store, id, task.id)) ids.delete(id); // e.g. a hypothesis's withheld page copy
+  for (const id of ids) if (!pageTextServed(store, id, task.id)) ids.delete(id); // e.g. a hypothesis's withheld page copy
   return citedOpenable(deps, task, { ids, artifactIds: new Set(context.evidence) });
 }
 

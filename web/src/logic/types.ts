@@ -506,7 +506,8 @@ export interface FlowDetailView {
       counted: boolean;
     }
   >;
-  mentions: Array<import('../../../src/core/flows/types.js').ReviewMention & { counted: boolean }>;
+  /** `quoteWithheld`: its stored copy is private research; no quote, copy or source address is sent. */
+  mentions: Array<import('../../../src/core/flows/reviews.js').ServedReviewMention & { counted: boolean }>;
   overrides: CoreOverride[];
   checklist?: number;
   persona?: number;

@@ -31,6 +31,7 @@ import { scopeFor } from '../knowledge/scope.js';
 import { redactServed, stripFences } from '../knowledge/trust.js';
 import type { Store } from '../store/db.js';
 import { newId } from '../store/repos.js';
+import { quoteServed, sourceAddressServed } from '../stakeholders/withheld.js'; // stakeholder personas
 import { rootOf } from '../workspace/tree.js';
 import { activeChecklists, flowTypeByKey } from './catalog.js';
 import type { FlowsSettings } from './config.js';
@@ -127,7 +128,7 @@ export async function saveReviewMentions(env: FactToolEnv, ctx: FlowCtx, subject
   for (const [index, m] of mentions.entries()) {
     try {
       const attribution = validated(store, ctx.workspaceId, m);
-      const checked = await verifyEvidenceRefs(env, ctx.workspaceId, [{ artifact_id: m.artifactId, quote: m.quote }]);
+      const checked = await verifyEvidenceRefs(env, { workspaceId: ctx.workspaceId, taskId }, [{ artifact_id: m.artifactId, quote: m.quote }]);
       if (!checked.ok) throw new FlowInputError(checked.error.replace(/^evidence_refs: /, ''));
       const quote = cleanText(store, ctx.workspaceId, m.quote).slice(0, QUOTE_MAX_CHARS).trim();
       if (!quote) throw new FlowInputError('quote has no text left once fence markers are removed');
@@ -178,6 +179,22 @@ export function mentionsFor(store: Store, workspaceId: string, q: { subjectEntit
   });
 }
 
+/** A review mention as served to the user: without its quote (and its hash), stored copy and source address when withheld. */
+export type ServedReviewMention = Omit<ReviewMention, 'artifactId' | 'chunkId' | 'sourceUrl' | 'quoteHash'> &
+  Partial<Pick<ReviewMention, 'artifactId' | 'chunkId' | 'sourceUrl' | 'quoteHash'>> & { quoteWithheld?: true };
+
+/**
+ * `m` as served to a reader. Its quote, quote hash and stored copy ids are text of the copy (`quoteServed`): a mention
+ * whose quote is withheld keeps its row (polarity, dates, attribution, counts) and says `quoteWithheld`. Its source
+ * address is served only when a withheld capture did not alone record it (`sourceAddressServed`).
+ */
+export function servedReviewMention(store: Store, m: ReviewMention, readerTaskId?: string): ServedReviewMention {
+  const { artifactId, chunkId, sourceUrl, quoteHash, ...rest } = m;
+  if (!quoteServed(store, m, readerTaskId)) return { ...rest, quote: '', quoteWithheld: true };
+  const address = sourceUrl !== undefined && sourceAddressServed(store, artifactId, sourceUrl, readerTaskId);
+  return { ...rest, artifactId, quoteHash, ...(chunkId !== undefined ? { chunkId } : {}), ...(address ? { sourceUrl } : {}) };
+}
+
 /** A mention counts toward a threshold when it is dated within the window and attributed with enough confidence. */
 export function mentionCounts(m: ReviewMention, settings: FlowsSettings, now: Date): boolean {
   if (m.flowTypeId === undefined || m.attributionConfidence < settings.minAttributionConfidence) return false;
@@ -186,13 +203,17 @@ export function mentionCounts(m: ReviewMention, settings: FlowsSettings, now: Da
   return t <= now.getTime() && t >= now.getTime() - settings.mentionWindowDays * DAY_MS;
 }
 
-/** { total, negative, counted } of the distinct mentions attributed to the flow's subject and type. */
+/**
+ * { total, negative, counted } of the distinct mentions attributed to the flow's subject and type, the ids of all of
+ * them (`mentionIds`: what a brief built on the digest rests on, for its prompt read) and the quotes that may be shown
+ * (`quoteServed`, no reader: none of a withheld stored copy or transcription). Rankings use the counts only.
+ */
 export function reviewDigest(
   store: Store,
   flow: Flow,
   settings: FlowsSettings,
   now: Date = new Date(),
-): { total: number; negative: number; counted: number; quotes: Array<{ id: string; quote: string; polarity: string }> } {
+): { total: number; negative: number; counted: number; mentionIds: string[]; quotes: Array<{ id: string; quote: string; polarity: string }> } {
   const mentions = flowRepos(store).reviewMentions.list({
     rootWorkspaceId: flow.rootWorkspaceId, subjectEntityId: flow.subjectEntityId, flowTypeId: flow.flowTypeId,
   });
@@ -200,6 +221,7 @@ export function reviewDigest(
     total: mentions.length,
     negative: mentions.filter((m) => m.polarity === 'negative').length,
     counted: mentions.filter((m) => mentionCounts(m, settings, now)).length,
-    quotes: mentions.map((m) => ({ id: m.id, quote: m.quote, polarity: m.polarity })),
+    mentionIds: mentions.map((m) => m.id),
+    quotes: mentions.filter((m) => quoteServed(store, m)).map((m) => ({ id: m.id, quote: m.quote, polarity: m.polarity })),
   };
 }

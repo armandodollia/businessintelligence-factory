@@ -19,6 +19,7 @@ import { budgetFor, estimateTokens, fitToBudget } from './budget.js';
 import { itemIsUploadDerived } from './provenance.js';
 import { capText } from './texts.js';
 import { fenceEvidence, redactServed } from './trust.js';
+import { quoteServed } from '../stakeholders/withheld.js'; // stakeholder personas
 
 export type ReviewFactContext = {
   /** A `### Knowledge store` subsection of the reviewer's outputs section; '' when there is nothing. */
@@ -95,10 +96,12 @@ export function reviewFactContext(
     lines.push({ text: `- ${verb} [${fact.id}] ${claim(fact.claim)}${reason} (evidence: ${o.evidence.join(', ')})`, refs: [{ id: fact.id, kind: 'fact' }] });
   }
 
+  // A quote is text of its page: none of a page withheld from the task's runs (another task's private page copy, also
+  // when it became withheld after the quote was saved), as read_artifact and expand refuse that page.
   const quotes = findings.flatMap((f) =>
     knowledgeRepos(store)
       .findingEvidence.list({ findingId: f.id })
-      .filter((r) => r.quote)
+      .filter((r) => r.quote && quoteServed(store, r, task.id))
       .map((r) => ({ findingId: f.id, artifactId: r.artifactId, quote: r.quote! })),
   );
   const quoteLines: Line[] = quotes.map((q) => ({
