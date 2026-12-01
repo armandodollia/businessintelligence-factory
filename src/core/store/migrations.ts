@@ -2064,4 +2064,21 @@ export const MIGRATIONS: readonly string[] = [
   CREATE TRIGGER retrieval_pieces_no_update BEFORE UPDATE ON retrieval_pieces
     BEGIN SELECT RAISE(ABORT, 'retrieval_pieces is append-only'); END;
   `,
+  // 52: a version of each copy's passages, bumped by every insert, update and delete of its chunks. What
+  // `quoteServed` prepares from a copy's passages is kept by it (`stakeholders/withheld.ts`), so a re-extraction (its
+  // chunks deleted and inserted again, rowids reused), an in-place edit of a passage or an appended transcription is a
+  // new version, never a stale verdict. A copy with no row has had no change since this migration (version 0).
+  `
+  CREATE TABLE chunk_versions (artifact_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+  CREATE TRIGGER chunk_versions_ai AFTER INSERT ON chunks BEGIN
+    INSERT INTO chunk_versions (artifact_id, version) VALUES (new.artifact_id, 1) ON CONFLICT(artifact_id) DO UPDATE SET version = version + 1;
+  END;
+  CREATE TRIGGER chunk_versions_ad AFTER DELETE ON chunks BEGIN
+    INSERT INTO chunk_versions (artifact_id, version) VALUES (old.artifact_id, 1) ON CONFLICT(artifact_id) DO UPDATE SET version = version + 1;
+  END;
+  CREATE TRIGGER chunk_versions_au AFTER UPDATE ON chunks BEGIN
+    INSERT INTO chunk_versions (artifact_id, version) VALUES (old.artifact_id, 1) ON CONFLICT(artifact_id) DO UPDATE SET version = version + 1;
+    INSERT INTO chunk_versions (artifact_id, version) VALUES (new.artifact_id, 1) ON CONFLICT(artifact_id) DO UPDATE SET version = version + 1;
+  END;
+  `,
 ];

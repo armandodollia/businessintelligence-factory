@@ -157,24 +157,27 @@ export function quoteServed(store: Store, quote: { artifactId: string; quote?: s
 }
 
 /** Prepared texts of canonical copies, per store, by copy id and version of its passages (`heldBackText`). */
-const preparedTexts = new WeakMap<Store, Map<string, { version: string; doc: QuoteDocument; served: boolean[] }>>();
+const preparedTexts = new WeakMap<Store, Map<string, { version: number; doc: QuoteDocument; served: boolean[] }>>();
 /** At most this many copies stay prepared per store (one read path asks for the quotes of a few copies at most). */
 const PREPARED_TEXTS_MAX = 8;
 
 /**
  * The text of canonical copy `canonicalId`, held back from the reader, as quotes are matched in it, with the passages
  * the reader is served: exactly those that are not its transcriptions (`chunkTextServed`). Prepared once per version of
- * its passages (their count and last row), as every quote of the copy a read serves is matched in the same text.
+ * its passages (`chunk_versions`, bumped by every insert, update and delete of them), as every quote of the copy a
+ * read serves is matched in the same text.
  */
 function heldBackText(store: Store, canonicalId: string): { doc: QuoteDocument; served: boolean[] } {
-  const v = store.db.prepare('SELECT COUNT(*) AS n, MAX(rowid) AS r FROM chunks WHERE artifact_id = ?').get(canonicalId) as { n: number; r: number | null };
-  const version = `${v.n}:${v.r ?? 0}`;
+  const row = store.db.prepare('SELECT version FROM chunk_versions WHERE artifact_id = ?').get(canonicalId) as { version: number } | undefined;
+  const version = row?.version ?? 0;
   let byCopy = preparedTexts.get(store);
   if (!byCopy) preparedTexts.set(store, (byCopy = new Map()));
   const hit = byCopy.get(canonicalId);
   if (hit?.version === version) return hit;
   const chunks = store.db.prepare('SELECT locator, text FROM chunks WHERE artifact_id = ? ORDER BY seq').all(canonicalId) as Array<{ locator: string | null; text: string }>;
   const prepared = { version, doc: quoteDocument(chunks.map((c) => c.text)), served: chunks.map((c) => !isOcrLocator(c.locator ?? undefined)) };
+  // Inside a transaction the version may yet be rolled back and reused for other passages: nothing is kept.
+  if (store.db.isTransaction) return prepared;
   byCopy.delete(canonicalId);
   byCopy.set(canonicalId, prepared);
   if (byCopy.size > PREPARED_TEXTS_MAX) byCopy.delete(byCopy.keys().next().value!);

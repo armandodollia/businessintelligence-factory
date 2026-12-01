@@ -120,7 +120,8 @@ On start the server:
 2. opens the store, runs migrations and idempotent knowledge backfills;
 3. listens on 127.0.0.1;
 4. resumes interrupted work: interrupted agent runs are marked failed, their tasks requeued (round
-   kept), tasks waiting for you stay waiting, and running pipelines continue. A task re-running after
+   kept), tasks waiting for you stay waiting, and running pipelines continue. An orchestrator round
+   cut off before it accepted any task is run again. A task re-running after
    an answered escalation is requeued and run again even when its phase has ended; any other task of
    an ended phase is marked failed. Experiments left running are marked interrupted;
 5. starts the scheduler (missed runs execute once), the extraction queue and the OCR queue.

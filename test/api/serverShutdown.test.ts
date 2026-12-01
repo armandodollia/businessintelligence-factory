@@ -128,16 +128,20 @@ describe('a server shutdown stops the running agents', () => {
     expect(first.server.lines).toContain('[bif] shutting down');
     expect(alive(pid)).toBe(false);
 
-    // The next start: the interrupted run is closed out and its research run goes on to its end.
-    const second = await start(cwd);
+    // The next start: the interrupted run is closed out and its research run goes on to its end. The orchestrator round
+    // the stop cut off had planned nothing, so it runs again (ISSUE-7); this start's CLI fails at once, so the phase ends
+    // failed, never `done` with no work.
+    const second = await start(cwd, { cli: 'false' });
     await second.server.waitFor((l) => (l.includes('1 interrupted agent runs failed') && l.includes('1 research runs') ? l : undefined));
     const deadline = Date.now() + 20_000;
+    let runs: Array<{ status: string; failureReason?: string }> = [];
     for (;;) {
-      const runs = (await (await fetch(`${second.base}/api/workspaces/${workspaceId}/runs`)).json()) as Array<{ status: string }>;
+      runs = (await (await fetch(`${second.base}/api/workspaces/${workspaceId}/runs`)).json()) as typeof runs;
       if (runs.length === 1 && runs[0]!.status !== 'running') break;
       if (Date.now() > deadline) throw new Error(`the research run did not end: ${JSON.stringify(runs)}`);
       await sleep(50);
     }
+    expect(runs[0]).toMatchObject({ status: 'failed', failureReason: expect.stringMatching(/orchestrator run failed/) });
     expect(await second.server.stop()).toBe(0);
   }, 90_000);
 

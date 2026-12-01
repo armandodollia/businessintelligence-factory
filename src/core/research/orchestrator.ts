@@ -444,14 +444,15 @@ async function orchestratorRound(deps: ResearchDeps, rr: ResearchRun, round: num
   const version = promptVersion(system);
   const model = config.roles.orchestrator;
   const before = store.tasks.list({ runId: rr.id }).length;
-  // Round-started marker, written BEFORE the agent runs, so a resume after a crash mid-round does
-  // not start the same round again. The agent run does not exist yet, so the Decision is attached
-  // to a synthetic run id `orchestrator:<researchRunId>:r<round>`.
+  // Round-started marker, written BEFORE the agent runs, with the run's task count then: a resume after a crash
+  // mid-round does not start a round again that accepted tasks, and runs again one cut off before it accepted any
+  // (`roundCutOff`). The agent run does not exist yet, so the Decision is attached to a synthetic run id
+  // `orchestrator:<researchRunId>:r<round>`.
   recordHarnessDecision(
     store,
     { agentRunId: `orchestrator:${rr.id}:r${round}`, workspaceId: rr.workspaceId, role: 'orchestrator', model, promptVersion: version },
     'decision',
-    { event: 'orchestrator_round_started', researchRunId: rr.id, phase: rr.phase, round },
+    { event: 'orchestrator_round_started', researchRunId: rr.id, phase: rr.phase, round, tasksBefore: before },
     [rr.id],
   );
   const { prompt, reads } = orchestratorPromptWithReads(store, config, rr, round); // KS-5: briefing reads
@@ -473,6 +474,51 @@ async function orchestratorRound(deps: ResearchDeps, rr: ResearchRun, round: num
   if (res.status === 'failed' && round === 1 && proposed === 0 && before === 0) {
     throw new Error(`orchestrator run failed: ${failureReason(res)}`);
   }
+}
+
+/** A research run's orchestrator round markers (`orchestrator_round_started` / `orchestrator_round`), oldest first. */
+function roundMarkers(store: Store, rr: ResearchRun, event: 'orchestrator_round_started' | 'orchestrator_round') {
+  return harnessEvents(store, rr.workspaceId, event)
+    .map((d) => ({ id: d.id, ...(d.payload as { researchRunId?: string; round?: number; tasksBefore?: number; runStatus?: string; tasksAccepted?: number }) }))
+    .filter((p) => p.researchRunId === rr.id);
+}
+
+/**
+ * The orchestrator round of a research run a stop cut off before it accepted any task, if any: its latest started
+ * round has no end (`orchestrator_round`) and the run has as many tasks as when it started (`tasksBefore`; for a
+ * marker written before that field: no proposal of the run accepted a task after the marker in the decision log,
+ * where a proposal is written with its accepted tasks, so clocks play no part). Such a round is run again on
+ * resume: the phase would otherwise go on, or end `done`, as if its orchestrator had planned nothing. A cut-off round
+ * that accepted tasks is not run again (its tasks are drained, and it would propose them again).
+ */
+function roundCutOff(store: Store, rr: ResearchRun): number | undefined {
+  const started = roundMarkers(store, rr, 'orchestrator_round_started').at(-1);
+  if (started?.round === undefined || roundMarkers(store, rr, 'orchestrator_round').some((p) => p.round === started.round)) return undefined;
+  const acceptedNothing =
+    started.tasksBefore !== undefined ? store.tasks.list({ runId: rr.id }).length === started.tasksBefore : !proposalAcceptedSince(store, rr, started.id);
+  return acceptedNothing ? started.round : undefined;
+}
+
+/**
+ * Whether a `propose_tasks` call of research run `rr` accepted a task after Decision `markerId` in the decision log
+ * (rowid order). The proposal's Decision commits in the same transaction as the tasks it accepted.
+ */
+function proposalAcceptedSince(store: Store, rr: ResearchRun, markerId: string): boolean {
+  const log = store.decisions.list({ workspaceId: rr.workspaceId });
+  return log.slice(log.findIndex((d) => d.id === markerId) + 1).some((d) => {
+    const p = d.payload as { tool?: string; result?: { accepted?: unknown[] } } | null;
+    return p?.tool === 'propose_tasks' && d.refs[0] === rr.id && (p.result?.accepted?.length ?? 0) > 0;
+  });
+}
+
+/**
+ * Whether the run's first orchestrator round ended failed with no task, and the run still has none: the phase
+ * failed (`orchestratorRound` throws), but a stop came before that was recorded. Resumed, it fails again rather
+ * than end `done` with no work.
+ */
+function firstRoundFailedEmpty(store: Store, rr: ResearchRun): boolean {
+  const ended = roundMarkers(store, rr, 'orchestrator_round').find((p) => p.round === 1);
+  return ended?.runStatus === 'failed' && ended.tasksAccepted === 0 && store.tasks.list({ runId: rr.id }).length === 0;
 }
 
 /** Orchestrator rounds of a research run that were started (finished or not). */
@@ -562,12 +608,18 @@ async function executePhase(deps: ResearchDeps, rr: ResearchRun): Promise<Resear
       await drainTasks(deps, rr);
     } else {
       let rounds = orchestratorRounds(store, rr);
-      if (rounds === 0) {
+      if (firstRoundFailedEmpty(store, rr)) throw new Error('orchestrator run failed: its first round proposed no task (before a restart)');
+      // A round a restart cut off before it accepted anything is run again, the first one included.
+      const cutOff = roundCutOff(store, rr);
+      if (rounds === 0 || cutOff === 1) {
         await orchestratorRound(deps, rr, 1);
         rounds = 1;
       }
       await drainTasks(deps, rr);
-      if (rounds < MAX_ORCHESTRATOR_ROUNDS && store.tasks.list({ runId: rr.id }).length > 0) {
+      if (cutOff !== undefined && cutOff > 1) {
+        await orchestratorRound(deps, rr, cutOff);
+        await drainTasks(deps, rr);
+      } else if (rounds < MAX_ORCHESTRATOR_ROUNDS && store.tasks.list({ runId: rr.id }).length > 0) {
         await orchestratorRound(deps, rr, rounds + 1);
         await drainTasks(deps, rr);
       }

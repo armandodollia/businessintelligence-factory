@@ -341,6 +341,13 @@ export type EntryTimings = { killGraceMs?: number; shutdownLimitMs?: number };
  * shutdown line or the end of the standard input.
  */
 export function runEntry(timings: EntryTimings = {}): void {
+  // A shell that is gone closed the pipes the server's output went to: a later log line fails with EPIPE, which as an
+  // unhandled stream error would end the process (exit 1) before its agents are stopped. Nobody reads it any more.
+  for (const out of [process.stdout, process.stderr]) {
+    out.on('error', (e: NodeJS.ErrnoException) => {
+      if (e.code !== 'EPIPE' && e.code !== 'ERR_STREAM_DESTROYED') throw e;
+    });
+  }
   const paths = runtimePaths();
   const opts: BootOptions = { ...entryOptions(process.env, paths), paths, ...(timings.killGraceMs !== undefined ? { killGraceMs: timings.killGraceMs } : {}) };
   if (paths.appDir) {

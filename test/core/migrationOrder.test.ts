@@ -12,9 +12,9 @@ import { openStore } from '../../src/core/store/db.js';
 import { MIGRATIONS } from '../../src/core/store/migrations.js';
 
 describe('migration order after wave 2', () => {
-  it('ends with KS-0, then WP-E (lessons), then WP-F (audits and experiments), then OCR, then flows, then the schedules update, then persona learning, then stakeholders, their schedules update, their learning and their positions, then the review council, then the persona panel, then planted defects, evidence-changed flags, the expectations on flow steps, their upload provenance, internal runs, the resave snapshots, the label writes, the planted field hash, the provisional flow confirmations, the attested reference names, the verification order, the verification ticks, the per-walk fills, the expected-text writers, the flag served writers, the alias attestations, the requeue cut, the name references, the requeues, the resave holds and the served pieces', () => {
-    const [ks0, wpE, wpF, ocr, flows, schedules, personaLearning, stakeholders, stakeholderSchedules, stakeholderLearning, stakeholderPositions, council, personaPanel, plants, evidenceFlags, expectations, expectationUploads, internalRuns, resaves, labelWrites, plantField, flowConfirms, referenceNames, verifiedSeq, verifiedTick, walkFills, expectedWriters, servedWriters, aliasAttestations, requeuedSeq, nameRefs, requeues, resaveHolds, servedPieces] =
-      MIGRATIONS.slice(-34);
+  it('ends with KS-0, then WP-E (lessons), then WP-F (audits and experiments), then OCR, then flows, then the schedules update, then persona learning, then stakeholders, their schedules update, their learning and their positions, then the review council, then the persona panel, then planted defects, evidence-changed flags, the expectations on flow steps, their upload provenance, internal runs, the resave snapshots, the label writes, the planted field hash, the provisional flow confirmations, the attested reference names, the verification order, the verification ticks, the per-walk fills, the expected-text writers, the flag served writers, the alias attestations, the requeue cut, the name references, the requeues, the resave holds, the served pieces and the chunk versions', () => {
+    const [ks0, wpE, wpF, ocr, flows, schedules, personaLearning, stakeholders, stakeholderSchedules, stakeholderLearning, stakeholderPositions, council, personaPanel, plants, evidenceFlags, expectations, expectationUploads, internalRuns, resaves, labelWrites, plantField, flowConfirms, referenceNames, verifiedSeq, verifiedTick, walkFills, expectedWriters, servedWriters, aliasAttestations, requeuedSeq, nameRefs, requeues, resaveHolds, servedPieces, chunkVersions] =
+      MIGRATIONS.slice(-35);
     expect(ks0).toMatch(/upload_derived/);
     expect(wpE).toMatch(/CREATE TABLE lesson_rules/);
     expect(wpF).toMatch(/CREATE TABLE reviewer_audits/);
@@ -49,6 +49,7 @@ describe('migration order after wave 2', () => {
     expect(requeues).toMatch(/CREATE TABLE task_requeues[\s\S]*DROP COLUMN requeued_seq[\s\S]*CREATE TRIGGER tasks_requeued/);
     expect(resaveHolds).toMatch(/CREATE TABLE resave_holds/);
     expect(servedPieces).toMatch(/ALTER TABLE artifact_label_writes ADD COLUMN id[\s\S]*CREATE TABLE retrieval_pieces/);
+    expect(chunkVersions).toMatch(/CREATE TABLE chunk_versions[\s\S]*AFTER INSERT ON chunks[\s\S]*AFTER DELETE ON chunks[\s\S]*AFTER UPDATE ON chunks/);
     expect(MIGRATIONS.filter((m) => /CREATE TABLE lesson_rules|CREATE TABLE reviewer_audits/.test(m))).toHaveLength(2);
     const store = openStore(':memory:');
     try {

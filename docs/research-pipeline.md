@@ -70,7 +70,10 @@ A **runner phase** calls code directly: `flow_ranking` (see [flows.md](flows.md)
 `scoring`.
 
 The pipeline stops after a phase that fails. Progress is saved after every phase, so a restart
-continues the interrupted phase and the remaining ones.
+continues the interrupted phase and the remaining ones. An orchestrator round a restart cut off before
+it accepted any task is run again (the first round included); one that had accepted tasks is not, and
+its tasks are drained. A phase never ends `done` because its orchestrator failed: a first round that
+fails with no task fails the phase, and the pipeline stops there.
 
 ## Review loop
 

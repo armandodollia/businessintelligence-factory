@@ -406,11 +406,129 @@ describe('resumeInterrupted', () => {
       { event: 'orchestrator_round_started', researchRunId: rr.id, phase: rr.phase, round: 1 },
       [rr.id],
     );
-    seedTask(s.store, rr, { status: 'queued' });
+    const accepted = seedTask(s.store, rr, { status: 'queued' });
+    proposed(s.store, rr, accepted);
     const report = resumeInterrupted(s.deps);
     await report.done;
     expect(s.requests.filter((r) => r.kind === 'orchestrate').map((r) => r.round)).toEqual([2]);
     expect(s.store.researchRuns.get(rr.id)!.status).toBe('done');
+  });
+
+  /** A round-started marker of research run `rr` (`tasksBefore` as the orchestrator writes it; none as older markers). */
+  const roundStarted = (store: Store, rr: ResearchRun, round: number, tasksBefore?: number) =>
+    recordHarnessDecision(
+      store,
+      { agentRunId: `orchestrator:${rr.id}:r${round}`, workspaceId: 'ws_a', role: 'orchestrator', model: { provider: 'claude', model: 'opus' }, promptVersion: 'p' },
+      'decision',
+      { event: 'orchestrator_round_started', researchRunId: rr.id, phase: rr.phase, round, ...(tasksBefore !== undefined ? { tasksBefore } : {}) },
+      [rr.id],
+    );
+
+  /** The `propose_tasks` Decision that accepted `task` for research run `rr` (written with it, as the tool does). */
+  const proposed = (store: Store, rr: ResearchRun, task: Task) =>
+    store.decisions.insert({
+      id: newId('dec'), workspaceId: 'ws_a', agentRunId: newId('arun'), role: 'orchestrator', model: { provider: 'claude', model: 'opus' },
+      kind: 'task_proposal', payload: { tool: 'propose_tasks', input: { tasks: [] }, result: { accepted: [{ taskId: task.id }], rejected: [] } },
+      refs: [rr.id, task.id], promptVersion: 'p', createdAt: task.createdAt,
+    });
+
+  it('a first round a restart cut off before it planned anything is run again, not taken for a phase with no work (ISSUE-7)', async () => {
+    const s = setup({
+      pick: (r) => (r.kind === 'orchestrate' ? (r.round === 1 ? propose([spec('news_scan')]) : nothing) : r.kind === 'work' ? submitWork() : review(9)),
+    });
+    const rr: ResearchRun = { id: newId('rrun'), workspaceId: 'ws_a', phase: 'deep_dives', status: 'running', startedAt: new Date().toISOString() };
+    s.store.researchRuns.insert(rr);
+    // An older marker (no task count): round 1 started and the restart cut it off before it proposed anything.
+    roundStarted(s.store, rr, 1);
+    await resumeInterrupted(s.deps).done;
+    expect(s.requests.filter((r) => r.kind === 'orchestrate').map((r) => r.round)).toEqual([1, 2]);
+    expect(s.store.tasks.list({ runId: rr.id }).map((t) => t.status)).toEqual(['verified']);
+    expect(s.store.researchRuns.get(rr.id)!.status).toBe('done');
+  });
+
+  it('a follow-up round cut off before it planned anything is run again too', async () => {
+    const s = setup({ pick: (r) => (r.kind === 'orchestrate' ? nothing : r.kind === 'work' ? submitWork() : review(9)) });
+    const rr = seedPhase(s.store);
+    seedTask(s.store, rr, { status: 'verified' });
+    roundStarted(s.store, rr, 2, 1);
+    await resumeInterrupted(s.deps).done;
+    expect(s.requests.filter((r) => r.kind === 'orchestrate').map((r) => r.round)).toEqual([2]);
+    expect(s.store.researchRuns.get(rr.id)!.status).toBe('done');
+  });
+
+  it('a pipeline phase whose re-run first round fails ends failed, and the pipeline does not go on (ISSUE-7)', async () => {
+    const s = setup({ pick: (r) => (r.kind === 'orchestrate' ? async () => { throw new Error('orchestrator crashed'); } : undefined) });
+    s.store.pipelines.insert({ id: 'pipe_1', workspaceId: 'ws_a', phases: ['deep_dives', 'synthesis'], nextIndex: 0, status: 'running', startedAt: new Date().toISOString() });
+    const rr: ResearchRun = { id: newId('rrun'), workspaceId: 'ws_a', phase: 'deep_dives', status: 'running', startedAt: new Date().toISOString(), pipelineId: 'pipe_1' };
+    s.store.researchRuns.insert(rr);
+    roundStarted(s.store, rr, 1, 0);
+    await resumeInterrupted(s.deps).done;
+    expect(s.store.researchRuns.get(rr.id)).toMatchObject({ status: 'failed', failureReason: expect.stringMatching(/orchestrator run failed/) });
+    expect(s.store.pipelines.get('pipe_1')!.status).toBe('failed');
+    expect(s.store.researchRuns.list({ pipelineId: 'pipe_1' }).map((r) => r.phase)).toEqual(['deep_dives']);
+  });
+
+  it('a legacy follow-up marker (no task count) cut off before it planned anything is run again (P2)', async () => {
+    const s = setup({ pick: (r) => (r.kind === 'orchestrate' ? nothing : r.kind === 'work' ? submitWork() : review(9)) });
+    const rr = seedPhase(s.store);
+    seedTask(s.store, rr, { status: 'verified', createdAt: '2026-01-01T00:00:00.000Z' });
+    roundStarted(s.store, rr, 2);
+    await resumeInterrupted(s.deps).done;
+    expect(s.requests.filter((r) => r.kind === 'orchestrate').map((r) => r.round)).toEqual([2]);
+  });
+
+  it('a legacy follow-up marker is judged by the decision log, not by clocks (P2 follow-up)', async () => {
+    const pick: NonNullable<SetupOptions['pick']> = (r) => (r.kind === 'orchestrate' ? nothing : r.kind === 'work' ? submitWork() : review(9));
+    // A round-1 task stamped the same millisecond as the round-2 marker: round 2 accepted nothing, so it runs again.
+    const tie = setup({ pick });
+    const rr1 = seedPhase(tie.store);
+    const marker = roundStarted(tie.store, rr1, 2);
+    seedTask(tie.store, rr1, { status: 'verified', createdAt: marker.createdAt });
+    await resumeInterrupted(tie.deps).done;
+    expect(tie.requests.filter((r) => r.kind === 'orchestrate').map((r) => r.round)).toEqual([2]);
+    // A clock moved backward: round 2 accepted a task stamped before its marker. It is not run again.
+    const back = setup({ pick });
+    const rr2 = seedPhase(back.store);
+    seedTask(back.store, rr2, { status: 'verified', createdAt: '2026-01-01T00:00:00.000Z' });
+    roundStarted(back.store, rr2, 2);
+    proposed(back.store, rr2, seedTask(back.store, rr2, { status: 'queued', createdAt: '2025-12-31T00:00:00.000Z' }));
+    await resumeInterrupted(back.deps).done;
+    expect(back.requests.filter((r) => r.kind === 'orchestrate')).toEqual([]);
+  });
+
+  it('a cut-off round that accepted a task is not run again, whatever its marker says (P4)', async () => {
+    for (const tasksBefore of [1, undefined]) {
+      const s = setup({ pick: (r) => (r.kind === 'orchestrate' ? nothing : r.kind === 'work' ? submitWork() : review(9)) });
+      const rr = seedPhase(s.store);
+      seedTask(s.store, rr, { status: 'verified', createdAt: '2026-01-01T00:00:00.000Z' });
+      roundStarted(s.store, rr, 2, tasksBefore);
+      proposed(s.store, rr, seedTask(s.store, rr, { status: 'queued', round: 1 })); // accepted by round 2
+      for (let restart = 0; restart < 2; restart++) {
+        s.store.researchRuns.update(rr.id, { status: 'running' });
+        await resumeInterrupted(s.deps).done;
+      }
+      expect(s.requests.filter((r) => r.kind === 'orchestrate'), String(tasksBefore)).toEqual([]);
+      expect(s.store.tasks.list({ runId: rr.id }).every((t) => t.status === 'verified')).toBe(true);
+    }
+  });
+
+  it('a first round that ended failed with no task before a restart fails the phase on resume (P3)', async () => {
+    const s = setup({ pick: () => nothing });
+    s.store.pipelines.insert({ id: 'pipe_2', workspaceId: 'ws_a', phases: ['synthesis', 'persona_panel'], nextIndex: 0, status: 'running', startedAt: new Date().toISOString() });
+    const rr: ResearchRun = { id: newId('rrun'), workspaceId: 'ws_a', phase: 'synthesis', status: 'running', startedAt: new Date().toISOString(), pipelineId: 'pipe_2' };
+    s.store.researchRuns.insert(rr);
+    roundStarted(s.store, rr, 1, 0);
+    recordHarnessDecision(
+      s.store,
+      { agentRunId: 'arun_orch', workspaceId: 'ws_a', role: 'orchestrator', model: { provider: 'claude', model: 'opus' }, promptVersion: 'p' },
+      'decision',
+      { event: 'orchestrator_round', researchRunId: rr.id, phase: rr.phase, round: 1, runStatus: 'failed', tasksAccepted: 0 },
+      [rr.id],
+    );
+    await resumeInterrupted(s.deps).done;
+    expect(s.store.researchRuns.get(rr.id)).toMatchObject({ status: 'failed', failureReason: expect.stringMatching(/orchestrator run failed/) });
+    expect(s.store.researchRuns.list({ pipelineId: 'pipe_2' }).map((r) => r.phase)).toEqual(['synthesis']);
+    expect(s.requests).toEqual([]);
   });
 
   it('only re-queues tasks whose research run is still running', async () => {

@@ -9,6 +9,7 @@ import { resolveEntity } from '../../../src/core/knowledge/entities.js';
 import { scopeFor } from '../../../src/core/knowledge/scope.js';
 import { flowRepos } from '../../../src/core/flows/repos.js';
 import { saveReviewMentions, servedReviewMention } from '../../../src/core/flows/reviews.js';
+import { quoteServed } from '../../../src/core/stakeholders/withheld.js';
 import { reviewerRunInput } from '../../../src/core/research/reviewLoop.js';
 import { quoteDocument, redactedQuoteSpan } from '../../../src/core/knowledge/quoteSpans.js';
 import type { Store } from '../../../src/core/store/db.js';
@@ -413,6 +414,51 @@ describe('the quote span resolver (follow-up round 1)', () => {
       expect(redactedQuoteSpan(doc, quote, served)).toBeUndefined();
       expect(performance.now() - t0).toBeLessThan(200);
     }
+  });
+
+  it('a prepared text follows every change of its passages: re-extraction with the same count, an in-place edit, an append (P1)', async () => {
+    const d = await deck(['Alpha beta gamma.'], ['Secret delta.']);
+    d.hide();
+    const k = knowledgeRepos(d.t.store);
+    const quote = { artifactId: d.duplicate.id, quote: 'Alpha beta gamma.' };
+    expect(quoteServed(d.t.store, quote)).toBe(true); // prepared now
+    // Re-extraction: the copy's passages deleted and inserted again (same count, rowids reused), the quoted words now
+    // only in the transcription.
+    const old = k.chunks.list({ artifactId: d.canonical.id });
+    for (const c of old) d.t.store.db.prepare('DELETE FROM chunks WHERE id = ?').run(c.id);
+    old.forEach((c, i) =>
+      k.chunks.insert({ ...c, id: newId('chk'), text: i === 0 ? 'Other words.' : 'Alpha beta gamma.' }),
+    );
+    expect(quoteServed(d.t.store, quote)).toBe(false);
+    // An in-place edit: the transcription's text becomes the text layer's.
+    const [layer, ocr] = k.chunks.list({ artifactId: d.canonical.id }).sort((a, b) => a.seq - b.seq);
+    d.t.store.db.prepare('UPDATE chunks SET locator = NULL WHERE id = ?').run(ocr!.id);
+    expect(quoteServed(d.t.store, quote)).toBe(true);
+    d.t.store.db.prepare("UPDATE chunks SET locator = 'page 1 (ocr)' WHERE id = ?").run(ocr!.id);
+    expect(quoteServed(d.t.store, quote)).toBe(false);
+    // An appended passage that holds the quote in the text layer.
+    k.chunks.insert({ ...layer!, id: newId('chk'), seq: ocr!.seq + 1, text: 'Alpha beta gamma.' });
+    expect(quoteServed(d.t.store, quote)).toBe(true);
+  });
+
+  it('nothing prepared inside a transaction is kept: a rolled-back version number is not served stale (P1 follow-up)', async () => {
+    const d = await deck(['Alpha beta gamma.'], ['Secret delta.']);
+    d.hide();
+    const k = knowledgeRepos(d.t.store);
+    const quote = { artifactId: d.duplicate.id, quote: 'Alpha beta gamma.' };
+    expect(quoteServed(d.t.store, quote)).toBe(true);
+    const [layer, ocr] = k.chunks.list({ artifactId: d.canonical.id }).sort((a, b) => a.seq - b.seq);
+    // Inside a transaction that is rolled back: the quoted passage becomes a transcription, and is judged so.
+    expect(() =>
+      d.t.store.transaction(() => {
+        d.t.store.db.prepare("UPDATE chunks SET locator = 'page 1 (ocr)' WHERE id = ?").run(layer!.id);
+        expect(quoteServed(d.t.store, quote)).toBe(false);
+        throw new Error('rolled back');
+      }),
+    ).toThrow('rolled back');
+    // A different edit then takes the same version number; the quote is in the text layer again.
+    d.t.store.db.prepare("UPDATE chunks SET text = 'Secret delta, revised.' WHERE id = ?").run(ocr!.id);
+    expect(quoteServed(d.t.store, quote)).toBe(true);
   });
 
   it('a duplicate\'s chunk count leaves out a withheld transcription, except for the task that captured it (S3)', async () => {
