@@ -678,6 +678,9 @@ export const toolInputSchemas = {
       ),
     finding_ids: z.array(id).min(1),
     priority: z.number().optional(),
+    replaces: id
+      .optional()
+      .describe('Id of a recommendation this task saved that this one revises under a new title: it is updated and keeps its id'),
   }),
   read_workspace: z.object({
     workspace_id: id.describe('Any workspace of this business tree (ancestors, siblings, descendants)'),

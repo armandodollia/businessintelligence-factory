@@ -30,7 +30,7 @@ import { ensureQuestions } from '../stakeholders/questions.js'; // stakeholder p
 import { stakeholdersSettings } from '../stakeholders/settings.js'; // stakeholder personas
 import { holdStarts, isPipelineLocked, PipelineBusyError, tryLockPipeline } from './lock.js';
 import { abortStoppable, hasStoppableWork, runStoppable, STOPPED_REQUEST_RESPONSE } from './stop.js';
-import { ESCALATION_KIND } from '../escalation/context.js';
+import { ESCALATION_KIND, inEscalationRerun } from '../escalation/context.js';
 import { failureReason, runTaskWithReview } from './reviewLoop.js';
 import { applyTaskStatus, requeueTask } from './outputs.js';
 import { reconcileAgentMds } from '../market/personas.js';
@@ -849,6 +849,14 @@ async function stopOnce(deps: ResearchDeps, workspaceId: string, inFlight: boole
       // At work for something that began after the abort (a re-run after an answered escalation): not
       // stopped by this stop. A task the stopped work was running is requeued whatever the set says.
       if (active.has(t.id) && !tracked.has(t.id)) continue;
+      // A stopped escalation re-run stays stopped, with or without an agent at work (queued, waiting for the user): the
+      // recovery of a start, or the answer to its closed request, does not run it again (`rerunStopped`).
+      if (UNFINISHED.has(t.status) && inEscalationRerun(store, t)) {
+        recordHarnessDecision(
+          store, { agentRunId: RERUN_STOPPED_ACTOR, workspaceId, role: 'escalation', model: t.model, promptVersion: '' },
+          'decision', { event: 'rerun_stopped', taskId: t.id, round: t.round }, [t.id],
+        );
+      }
       if (t.status !== 'running' && t.status !== 'reviewing' && t.status !== 'waiting_user') continue;
       if (t.status === 'waiting_user') {
         for (const r of store.userRequests.list({ taskId: t.id, status: 'pending' })) {
@@ -873,11 +881,11 @@ async function stopOnce(deps: ResearchDeps, workspaceId: string, inFlight: boole
 export type ResumeReport = {
   /** AgentRuns that were `running` and are now `failed`. */
   failedRuns: string[];
-  /** Tasks moved from running/reviewing back to queued (round kept). */
+  /** Tasks moved from running/reviewing back to queued (round kept); escalation re-runs are run again. */
   requeuedTasks: string[];
   /** Tasks still waiting for a pending user request. */
   waitingTasks: string[];
-  /** running/reviewing tasks whose research run is no longer running: marked `failed`, not re-queued. */
+  /** running/reviewing tasks whose research run is no longer running (no escalation re-run): marked `failed`, not re-queued. */
   abandonedTasks: string[];
   /** Research runs being continued. */
   continuedRuns: string[];
@@ -909,12 +917,17 @@ export function killOrphanGroup(pid: number, startedAt?: string): boolean {
   }
 }
 
+/** `AgentRun.failureReason` of a run the recovery of a start found `running`: the server stopped during it. */
+export const INTERRUPTED_RUN_REASON = 'interrupted: the server stopped while the run was running';
+
 /**
- * Startup recovery. AgentRuns left `running` by a dead process are marked `failed`, their tokens
+ * Startup recovery. AgentRuns left `running` by a dead process are marked `failed` (`INTERRUPTED_RUN_REASON`), their tokens
  * revoked, their orphaned process groups killed (`AgentRun.pid`) and what their CLIs left outside the data
  * folder removed (`Supervisor.removeRunLeftovers`). Tasks in `running|reviewing`
- * are re-queued with the same round when their research run is still `running` (otherwise they are
- * marked `failed`: nothing would run them); tasks in `waiting_user` keep their pending request and resume
+ * are re-queued with the same round when their research run is still `running`, or when they were re-running
+ * after an answered escalation (`strandedRerun`; run again here, with the re-run's review budget, as is such a re-run
+ * an earlier start left `queued`). Others
+ * are marked `failed`: nothing would run them. Tasks in `waiting_user` keep their pending request and resume
  * when it is answered. Pipelines still `running` continue their interrupted phase and remaining phases
  * (and a scheduled pipeline's "what changed" step); research runs `running` outside a pipeline are
  * continued alone. All of this runs in the background (`done`).
@@ -929,19 +942,27 @@ export function resumeInterrupted(deps: ResearchDeps): ResumeReport {
     deps.supervisor.removeRunLeftovers(run);
     if (tokens) tokens.revoke(run.token);
     else if (!run.token.startsWith('revoked:')) store.agentRuns.update(run.id, { token: `revoked:${run.token}` });
-    store.agentRuns.update(run.id, { status: 'failed', endedAt: now });
+    store.agentRuns.update(run.id, { status: 'failed', endedAt: now, failureReason: INTERRUPTED_RUN_REASON });
     failedRuns.push(run.id);
   }
   const requeuedTasks: string[] = [];
   const waitingTasks: string[] = [];
   const abandonedTasks: string[] = [];
   const liveRuns = new Set(store.researchRuns.list({ status: 'running' }).map((r) => r.id));
+  // Re-runs after an answered escalation, of research runs that have ended (`strandedRerun`): run again here, as the
+  // escalation service ran them (`runTaskTracked`), also when an earlier start queued one and stopped before it ran.
+  // A re-run of a running research run is drained by its phase.
+  const reruns: Task[] = [];
   for (const t of store.tasks.list()) {
     if (active.has(t.id)) continue;
-    if (t.status === 'running' || t.status === 'reviewing') {
-      if (liveRuns.has(t.runId)) {
-        requeueTask(store, t);
+    const rerun = strandedRerun(store, t, liveRuns);
+    if (t.status === 'queued' && rerun) {
+      reruns.push(t);
+    } else if (t.status === 'running' || t.status === 'reviewing') {
+      if (liveRuns.has(t.runId) || rerun) {
+        const queued = requeueTask(store, t);
         requeuedTasks.push(t.id);
+        if (rerun) reruns.push(queued);
       } else {
         // Its research run is over (or unknown): nothing will run it again.
         // Its outputs take the failed status too (same rule as the review loop), and live views reload.
@@ -991,7 +1012,10 @@ export function resumeInterrupted(deps: ResearchDeps): ResumeReport {
     throwIfAborted(scoped.signal);
     return job.run(scoped);
   };
-  const done = Promise.all(jobs.map((job) => runStoppable(deps, job.workspaceId, begin(job)).finally(() => ended(job.workspaceId)))).then((lists) => lists.flat());
+  const continued = Promise.all(jobs.map((job) => runStoppable(deps, job.workspaceId, begin(job)).finally(() => ended(job.workspaceId)))).then((lists) => lists.flat());
+  // Tracked (so stoppable) from now on, like the jobs above: a stop that comes before the later tick finds them.
+  const rerunsEnded = Promise.all(reruns.map((t) => runTaskTracked(t, deps, laterTick)));
+  const done = Promise.all([continued, rerunsEnded]).then(([lists]) => lists);
   done.catch(() => {});
   return {
     failedRuns, requeuedTasks, waitingTasks, abandonedTasks,
@@ -1009,16 +1033,59 @@ export function resumeInterrupted(deps: ResearchDeps): ResumeReport {
  * escalation), tracked like drained tasks so no drain loop runs it at the same time. Resolves with
  * the task's final state, or `undefined` when it is already running.
  */
-export async function runTaskTracked(task: Task, deps: ResearchDeps): Promise<Task | undefined> {
+export async function runTaskTracked(task: Task, deps: ResearchDeps, startAfter?: Promise<void>): Promise<Task | undefined> {
   if (active.has(task.id)) return undefined;
   active.add(task.id);
-  // Stoppable with the research of its business (`stopResearch`). The task leaves the active set
-  // inside the stoppable work, so it is out of it by the time that work counts as ended.
+  // Stoppable with the research of its business (`stopResearch`) from this call on, even while it waits for
+  // `startAfter`. The task leaves the active set inside the stoppable work, so it is out of it by the time that work
+  // counts as ended.
   return runStoppable(deps, task.workspaceId, async (scoped) => {
     try {
+      if (startAfter) {
+        await startAfter;
+        throwIfAborted(scoped.signal);
+      }
       return await runTaskWithReview(task, scoped);
     } finally {
       active.delete(task.id);
     }
   });
+}
+
+/** Task statuses of work not finished (`stopResearch` marks a re-run in one of them as stopped). */
+const UNFINISHED: ReadonlySet<Task['status']> = new Set(['queued', 'running', 'reviewing', 'waiting_user']);
+
+/** Harness actor of the marker `stopResearch` records for an escalation re-run it stopped. */
+export const RERUN_STOPPED_ACTOR = 'rerun_stopped';
+
+/** Whether the user stopped `task`'s current escalation re-run (`stopResearch`): nothing runs it again by itself. */
+function rerunStopped(store: Store, task: Task): boolean {
+  return store.decisions
+    .list({ workspaceId: task.workspaceId, agentRunId: RERUN_STOPPED_ACTOR })
+    .some((d) => {
+      const p = d.payload as { taskId?: unknown; round?: unknown } | null;
+      return p?.taskId === task.id && p.round === task.round;
+    });
+}
+
+/**
+ * Whether `task` is an escalation re-run (`inEscalationRerun`) of a research run that is not running (`liveRuns`),
+ * which the user did not stop: no drain loop will run it, only the escalation path.
+ */
+function strandedRerun(store: Store, task: Task, liveRuns: ReadonlySet<string>): boolean {
+  return !liveRuns.has(task.runId) && inEscalationRerun(store, task) && !rerunStopped(store, task);
+}
+
+/**
+ * Runs again an unfinished escalation re-run of an ended research run that no agent of this process works on (one
+ * whose request was answered after a restart left it waiting): requeued at its step, then run as the escalation
+ * service runs it. Resolves `undefined` for any other task.
+ */
+export async function continueRerun(deps: ResearchDeps, taskId: string): Promise<Task | undefined> {
+  const { store } = deps;
+  const task = store.tasks.get(taskId);
+  if (!task || active.has(task.id) || !['queued', 'running', 'reviewing'].includes(task.status)) return undefined;
+  const liveRuns = new Set(store.researchRuns.list({ status: 'running' }).map((r) => r.id));
+  if (!strandedRerun(store, task, liveRuns)) return undefined;
+  return runTaskTracked(task.status === 'queued' ? task : requeueTask(store, task), deps);
 }

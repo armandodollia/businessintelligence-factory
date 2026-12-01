@@ -165,7 +165,10 @@ Each CLI is started so that it sees only BIF's tools, as far as the CLI allows.
   background-command tools. The sub-agent tool still reads your own agents (`~/.claude/agents`) and runs
   them with your global `CLAUDE.md`, as the main run does. A tool a later Claude Code release adds or
   renames is offered until it is sorted; the server log and the setup check on the Settings page say so
-  (as they do when Read, Bash, ToolSearch or a web tool is missing). Offline runs get no built-in tool
+  (as they do when Read, Bash, ToolSearch or a web tool is missing). A web tool a release offers only
+  through one of its own sub-agents counts as offered: Claude Code 2.1.332 gives the main run no WebFetch,
+  but lists a `web-fetch` agent that the run starts with the sub-agent tool and that fetches the page
+  (`CLAUDE_TOOL_AGENTS`). Offline runs get no built-in tool
   (`--tools ""`). Every run also gets `--no-session-persistence` (no transcript) and `--session-id` with an
   id BIF derives from the run: what a run still leaves in your Claude folder and Claude Code's temp folder
   is removed when it ends (see

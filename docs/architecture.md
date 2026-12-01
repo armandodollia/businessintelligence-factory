@@ -62,7 +62,7 @@ sequenceDiagram
   participant M as MCP endpoint
   participant D as Store
   R->>S: run role, model, prompt, needs browser
-  S->>S: check budget, wait for a worker or browser slot
+  S->>S: check budget, wait for a browser slot (if needed), then a worker slot
   S->>D: agent run row, run token, prompt logged
   S->>C: spawn in run directory with bif MCP server and token
   loop until the CLI exits
@@ -85,7 +85,9 @@ sequenceDiagram
   bearer token. Unknown, revoked or finished-run tokens get HTTP 401. How each CLI receives its token
   is in [setup.md](setup.md#agent-cli-isolation).
 - **Concurrency.** Runs of the roles worker, reviewer, persona and synthesizer count against
-  `limits.maxParallelWorkers`. Browser-using runs also take a slot of `limits.maxBrowserRuns`.
+  `limits.maxParallelWorkers`. Browser-using runs also take a slot of `limits.maxBrowserRuns`, and
+  take it first: a run waiting for the browser holds no worker slot, so reviews and runs without the
+  browser start while it waits.
 - **Failures.** A run with no output for `limits.idleTimeoutMs` is killed. A rate-limited run is
   retried with back-off (base 30 seconds, at most 15 minutes, at most 6 attempts), holding its slot.
 - **Offline runs.** Some runs must not reach the web (own-stakeholder reads, combine and learning
@@ -118,8 +120,9 @@ On start the server:
 2. opens the store, runs migrations and idempotent knowledge backfills;
 3. listens on 127.0.0.1;
 4. resumes interrupted work: interrupted agent runs are marked failed, their tasks requeued (round
-   kept), tasks waiting for you stay waiting, and running pipelines continue; experiments left running
-   are marked interrupted;
+   kept), tasks waiting for you stay waiting, and running pipelines continue. A task re-running after
+   an answered escalation is requeued and run again even when its phase has ended; any other task of
+   an ended phase is marked failed. Experiments left running are marked interrupted;
 5. starts the scheduler (missed runs execute once), the extraction queue and the OCR queue.
 
 On shutdown it stops the scheduler, closes connections, stops the shared browser server and closes

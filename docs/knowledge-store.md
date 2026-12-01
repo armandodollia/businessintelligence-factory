@@ -137,7 +137,15 @@ continues with a `cursor` that never skips anything.
 ### Who may read what
 
 Evidence text is redacted and served inside `<<<EVIDENCE … >>>` fences as untrusted data. Reviewers
-(and escalation agents) can only `expand` / `read_artifact` the ids of their task's review slice.
+(and escalation agents) can only `expand` / `read_artifact` the ids of their task's review slice: the
+task's outputs, what they cite and their evidence. An id only the submitted deliverable cites joins the
+slice when it is a fact, interview symptom, hypothesis, recommendation, competitor, a persona that is not a
+stakeholder's record, or an artifact the task saved itself, and when everything `expand` serves for it, in
+node and in tree scope (header, items, the results and labels it lists, an artifact's text), passes the
+default export's exclusion: nothing upload-derived, nothing written by an upload-exposed run or task, and
+nothing held back. Evidence withheld from the task (another task's private page copy) is neither offered
+nor openable. Entity cards, flows, review mentions, uploads and other tasks' artifacts are never opened by a
+citation, and a chunk only with its artifact. The reviewer prompt names the cited ids it cannot open.
 Synthesizer and interviewer see usable facts only.
 
 Every read, and the store text a prompt carries (logged before the run starts), is recorded in

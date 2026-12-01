@@ -22,6 +22,9 @@ FTE, people) is **not** a cost and is rejected: express it through `timeToValue`
 
 Priority is computed by the harness from these criteria; do not try to set it.
 
+Saving again with the same title updates that recommendation. To revise one under a new title, pass its id
+as `replaces`: it is updated and keeps its id. Never leave an old version next to its revision.
+
 ## Knowledge store
 
 Use only the usable facts (current and verified, or included by the user); your briefing lists them by

@@ -76,7 +76,8 @@ describe('hits (design §9)', () => {
       cfg.knowledge = { ...(cfg.knowledge ?? {}), freshness: { defaultDays: 30 } };
     });
     const stale = t.fact('ws_a', 'Gizmo stale claim', { lastConfirmedAt: '2025-01-01T00:00:00.000Z' });
-    const pending = t.fact('ws_a', 'Gizmo pending claim', { status: 'pending' });
+    // Confirmed now: T0 plus the 30-day TTL is in the past from 2026-12-01 10:00 UTC on.
+    const pending = t.fact('ws_a', 'Gizmo pending claim', { status: 'pending', lastConfirmedAt: new Date().toISOString() });
     const old = t.fact('ws_a', 'Gizmo replaced claim', { lifecycle: 'replaced' });
     const w = t.ctx('ws_a');
     const base = await t.call<Hits>(w, 'search', { query: 'gizmo', kinds: ['fact'] });

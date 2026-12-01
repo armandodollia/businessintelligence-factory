@@ -259,8 +259,10 @@ export class Supervisor {
     await enforceBudget(this.deps, pipelineId ? { workspaceId: opts.ctx.workspaceId, pipelineId } : { workspaceId: opts.ctx.workspaceId }, opts.signal);
     const releases: Array<() => void> = [];
     try {
-      if (LIMITED_ROLES.has(opts.ctx.role)) releases.push(await this.workers.acquire(opts.signal));
+      // The browser slot first: a run waiting for one holds no worker slot, so reviews and runs without the
+      // browser are not queued behind it. Every run takes its slots in this one order, so none can deadlock.
       if (opts.needsBrowser) releases.push(await this.browsers!.acquire(opts.signal));
+      if (LIMITED_ROLES.has(opts.ctx.role)) releases.push(await this.workers.acquire(opts.signal));
       if (opts.signal?.aborted) throw new AbortError('run cancelled before start');
       // Shut down while this run waited for its turn: it does not start.
       if (this.closed) return await this.halt();

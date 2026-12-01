@@ -61,15 +61,36 @@ export const CLAUDE_OFFERED_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'WebFetch'
 export const CLAUDE_EXPECTED_TOOLS = ['Read', 'Bash', 'ToolSearch', 'WebFetch', 'WebSearch'] as const;
 
 /**
- * What changed in the built-in tools a Claude Code release offers (`tools` of its init event, MCP tools
- * included): built-ins that are neither removed nor known to be offered (`unsorted`), and expected ones that
- * are not offered (`missing`). Undefined when nothing changed.
+ * Expected built-ins a release offers only inside one of its own sub-agents, by that sub-agent. Claude Code 2.1.332
+ * no longer offers WebFetch to the main agent: its init event lists a `web-fetch` agent (`agents`) that the run
+ * starts with the sub-agent tool and that calls WebFetch itself (run arun_01M8QY4395KX4X8FBPTQ96DX2C: 7 `web-fetch`
+ * starts, all 30 WebFetch calls inside them).
  */
-export function builtinToolChange(offered: readonly string[]): { unsorted: string[]; missing: string[] } | undefined {
-  const builtins = offered.filter((t) => !t.startsWith('mcp__'));
+export const CLAUDE_TOOL_AGENTS: Readonly<Partial<Record<(typeof CLAUDE_EXPECTED_TOOLS)[number], string>>> = { WebFetch: 'web-fetch' };
+
+/** The built-in that starts a sub-agent (`Task` in the init event's tool list). */
+const CLAUDE_SUBAGENT_TOOL = 'Task';
+
+/** What a Claude Code release offers a run, from its init event: `tools` (MCP tools included) and `agents`. */
+export interface ClaudeOffer {
+  tools: readonly string[];
+  agents: readonly string[];
+}
+
+/**
+ * What changed in the built-in tools a Claude Code release offers: built-ins that are neither removed nor known to
+ * be offered (`unsorted`), and expected ones a run cannot reach (`missing`): neither offered nor run by a sub-agent
+ * of `CLAUDE_TOOL_AGENTS` the run can start. Undefined when nothing changed.
+ */
+export function builtinToolChange(offer: ClaudeOffer): { unsorted: string[]; missing: string[] } | undefined {
+  const builtins = offer.tools.filter((t) => !t.startsWith('mcp__'));
   const known = new Set<string>([...CLAUDE_REMOVED_TOOLS, ...CLAUDE_OFFERED_TOOLS]);
   const unsorted = builtins.filter((t) => !known.has(t)).sort();
-  const missing = CLAUDE_EXPECTED_TOOLS.filter((t) => !builtins.includes(t));
+  const viaAgent = (tool: (typeof CLAUDE_EXPECTED_TOOLS)[number]): boolean => {
+    const agent = CLAUDE_TOOL_AGENTS[tool];
+    return agent !== undefined && builtins.includes(CLAUDE_SUBAGENT_TOOL) && offer.agents.includes(agent);
+  };
+  const missing = CLAUDE_EXPECTED_TOOLS.filter((t) => !builtins.includes(t) && !viaAgent(t));
   return unsorted.length || missing.length ? { unsorted, missing } : undefined;
 }
 
@@ -82,8 +103,8 @@ export function builtinToolChange(offered: readonly string[]): { unsorted: strin
  * `MCP_TOOL_TIMEOUT` is raised so blocking harness tools (`request_approval`) do not time out.
  * Built-in tools: `--disallowedTools` with `CLAUDE_REMOVED_TOOLS` (and the withheld MCP tools, below), or
  * `--tools ""` (none) for offline runs (`spec.offline`); both variadic like `--mcp-config`, so the value is one
- * comma-joined argument followed by another flag. The init event's tool list is checked against the lists
- * above (`builtinToolChange`): a change is reported once per server start (`noteCliChange`), never failing the run.
+ * comma-joined argument followed by another flag. The init event's tool and agent lists are checked against the
+ * lists above (`builtinToolChange`): a change is reported once per server start (`noteCliChange`), never failing the run.
  * `--no-session-persistence` (help: "Disable session persistence - sessions will not be saved to disk and
  * cannot be resumed (only works with --print)"): no transcript in the person's Claude folder, and results too
  * large to return inline are written there only while the run lasts (checked with 2.1.325: the agent can
@@ -166,7 +187,8 @@ export class ClaudeAdapter implements CliAdapter {
 
   /** Reports a change in the built-in tools this CLI offers (once per server start); the run goes on. */
   private checkBuiltins(init: Record<string, unknown>): void {
-    const change = builtinToolChange((init.tools as unknown[]).map(String));
+    const agents = Array.isArray(init.agents) ? init.agents.map(String) : [];
+    const change = builtinToolChange({ tools: (init.tools as unknown[]).map(String), agents });
     if (!change) return;
     const version = str(init.claude_code_version) ?? 'unknown version';
     const parts = [

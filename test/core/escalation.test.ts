@@ -11,9 +11,13 @@ import {
 } from '../../src/core/escalation/escalation.js';
 import { resolveUserRequest } from '../../src/core/harness/tools/handlers.js';
 import { ROLE_TOOLS } from '../../src/core/harness/tools/registry.js';
-import type { AgentRequest } from '../../src/core/research/deps.js';
+import { ESCALATION_RERUN_EVENT } from '../../src/core/escalation/context.js';
+import { recordHarnessDecision, type AgentRequest } from '../../src/core/research/deps.js';
+import { INTERRUPTED_RUN_REASON, resumeInterrupted, stopResearch } from '../../src/core/research/orchestrator.js';
 import { runTaskWithReview } from '../../src/core/research/reviewLoop.js';
 import type { Store } from '../../src/core/store/db.js';
+import { newId } from '../../src/core/store/repos.js';
+import type { ResearchRun, Task } from '../../src/core/types.js';
 import type { FakeScript } from '../../src/core/harness/adapter.js';
 import { addTask, researchSetup, review, revise, submitWork, tick, type Picker } from './helpers/research.js';
 
@@ -298,5 +302,181 @@ describe('answering escalations', () => {
       createdAt: new Date().toISOString(),
     });
     expect(() => answerEscalation(s, other.id, { choice: 0 })).toThrow(/not an escalation/);
+  });
+});
+
+describe('a restart during escalation work', () => {
+  const MODEL = { provider: 'claude', model: 'opus' } as const;
+  const now = () => new Date().toISOString();
+
+  /** Review 1 fails, every later one passes; escalations ask QUESTIONS. */
+  function failOncePicker(): Picker {
+    let reviews = 0;
+    return (r) => {
+      if (r.kind === 'escalate') return escalate();
+      if (r.kind === 'orchestrate') return async () => {};
+      if (r.kind === 'revise') return revise('fix')(r);
+      if (r.kind === 'work') return submitWork();
+      reviews++;
+      return reviews === 1 ? review(5, [{ class: 'blocking', description: 'PRICE_NOT_VERIFIED' }]) : review(9);
+    };
+  }
+
+  /**
+   * What a server stop leaves of a task re-running after its answered escalation: the task in review in round 3
+   * (the re-run of an unverified round 2), its answered escalation and re-run marker, and its reviewer run `running`.
+   */
+  function rerunLeftByAStop(store: Store, runStatus: ResearchRun['status'], left: Partial<Task> = {}): Task {
+    const rr: ResearchRun = { id: newId('rrun'), workspaceId: 'ws_a', phase: 'deep_dives', status: runStatus, startedAt: now() };
+    store.researchRuns.insert(rr);
+    const task = addTask(store, { runId: rr.id, status: 'reviewing', step: 'review', round: 3, submittedRound: 3, result: { summary: 'v3' }, ...left });
+    const esc = store.agentRuns.insert({
+      id: newId('arun'), workspaceId: 'ws_a', taskId: task.id, role: 'escalation', model: MODEL, token: 'tok_esc', status: 'done', startedAt: now(),
+    });
+    const requestIds = QUESTIONS.map((q) =>
+      store.userRequests.insert({
+        id: newId('ureq'), workspaceId: 'ws_a', agentRunId: esc.id, taskId: task.id, kind: 'escalation', details: q.question,
+        status: 'resolved', response: q.options[q.recommended]!, createdAt: now(), resolvedAt: now(),
+        optionsJson: { options: q.options, recommended: q.recommended, rationale: q.why, choice: q.recommended },
+      }).id,
+    );
+    recordHarnessDecision(
+      store, { agentRunId: esc.id, workspaceId: 'ws_a', role: 'escalation', model: MODEL, promptVersion: '' }, 'decision',
+      { event: ESCALATION_RERUN_EVENT, previousStatus: 'unverified', previousRound: 2, requestIds }, [task.id, ...requestIds],
+    );
+    store.agentRuns.insert({
+      id: newId('arun'), workspaceId: 'ws_a', taskId: task.id, role: 'reviewer', model: MODEL, token: 'tok_rev', status: 'running', startedAt: now(),
+    });
+    return task;
+  }
+
+  for (const runStatus of ['done', 'running'] as const) {
+    it(`a task re-running after an answered escalation (research run ${runStatus}) is requeued, keeps its re-run budget and raises no new escalation`, async () => {
+      const s = setup(failOncePicker(), (c) => (c.loop.maxRounds = 2));
+      const task = rerunLeftByAStop(s.store, runStatus);
+      const svc = startEscalations(s.deps);
+      services.push(svc);
+      const report = resumeInterrupted(s.deps);
+      expect(report.abandonedTasks).toEqual([]);
+      expect(report.requeuedTasks).toEqual([task.id]);
+      await report.done;
+      await until(() => s.store.tasks.get(task.id)!.status === 'verified');
+      await svc.idle();
+      // The re-run's budget is rounds 3 and 4 (round 2 + loop.maxRounds): the failed review of round 3 is revised.
+      expect(s.store.tasks.get(task.id)).toMatchObject({ status: 'verified', round: 4 });
+      expect(s.requests.filter((r) => r.kind === 'escalate')).toEqual([]);
+      expect(s.store.agentRuns.list({ taskId: task.id, role: 'escalation' })).toHaveLength(1);
+    });
+  }
+
+  it('a re-run an earlier start queued and left unrun (phase ended) is run by the next start', async () => {
+    const s = setup(failOncePicker(), (c) => (c.loop.maxRounds = 2));
+    const task = rerunLeftByAStop(s.store, 'done', { status: 'queued' });
+    const svc = startEscalations(s.deps);
+    services.push(svc);
+    await resumeInterrupted(s.deps).done;
+    await svc.idle();
+    expect(s.store.tasks.get(task.id)).toMatchObject({ status: 'verified', round: 4 });
+    expect(s.requests.filter((r) => r.kind === 'escalate')).toEqual([]);
+  });
+
+  it('a re-run a restart left waiting for the user (phase ended) goes on when the request is answered', async () => {
+    const s = setup(failOncePicker(), (c) => (c.loop.maxRounds = 2));
+    const task = rerunLeftByAStop(s.store, 'done', { status: 'waiting_user' });
+    const request = s.store.userRequests.insert({
+      id: newId('ureq'), workspaceId: 'ws_a', agentRunId: 'arun_gone', taskId: task.id, kind: 'approval', details: 'May I log in?',
+      status: 'pending', createdAt: now(), taskPriorStatus: 'reviewing',
+    });
+    const svc = startEscalations(s.deps);
+    services.push(svc);
+    const report = resumeInterrupted(s.deps);
+    expect(report.waitingTasks).toEqual([task.id]);
+    await report.done;
+    resolveUserRequest(s, request.id, 'resolved', 'yes');
+    await until(() => s.store.tasks.get(task.id)!.status === 'verified');
+    await svc.idle();
+    expect(s.store.tasks.get(task.id)!.round).toBe(4);
+  });
+
+  it('a stop before the resumed re-run starts keeps it from starting, and a stopped re-run stays stopped at the next start', async () => {
+    const s = setup(failOncePicker(), (c) => (c.loop.maxRounds = 2));
+    const task = rerunLeftByAStop(s.store, 'done');
+    const report = resumeInterrupted(s.deps);
+    // Stopped in the same tick, before the recovery's later tick starts the re-run.
+    const stop = stopResearch(s.deps, 'ws_a');
+    await report.done.catch(() => {});
+    await stop;
+    expect(s.requests.filter((r) => r.kind === 'review')).toEqual([]);
+    expect(s.store.tasks.get(task.id)!.status).toBe('queued');
+    // The next start does not undo the stop.
+    await resumeInterrupted(s.deps).done;
+    expect(s.requests.filter((r) => r.kind === 'review')).toEqual([]);
+    expect(s.store.tasks.get(task.id)!.status).toBe('queued');
+  });
+
+  it('a stop marks a re-run waiting for the user as stopped: closing its request does not run it (council round 2, M)', async () => {
+    const s = setup(failOncePicker(), (c) => (c.loop.maxRounds = 2));
+    const task = rerunLeftByAStop(s.store, 'running', { status: 'waiting_user' });
+    s.store.userRequests.insert({
+      id: newId('ureq'), workspaceId: 'ws_a', agentRunId: 'arun_gone', taskId: task.id, kind: 'approval', details: 'May I log in?',
+      status: 'pending', createdAt: now(), taskPriorStatus: 'reviewing',
+    });
+    const svc = startEscalations(s.deps);
+    services.push(svc);
+    await stopResearch(s.deps, 'ws_a');
+    await svc.idle();
+    expect(s.requests.filter((r) => r.kind !== 'escalate')).toEqual([]);
+    expect(s.store.tasks.get(task.id)!.status).toBe('queued');
+  });
+
+  it('a stop marks a queued re-run of the stopped phase as stopped: the next start does not run it (M)', async () => {
+    const s = setup(failOncePicker(), (c) => (c.loop.maxRounds = 2));
+    const task = rerunLeftByAStop(s.store, 'running', { status: 'queued' });
+    await stopResearch(s.deps, 'ws_a');
+    await resumeInterrupted(s.deps).done;
+    expect(s.requests).toEqual([]);
+    expect(s.store.tasks.get(task.id)!.status).toBe('queued');
+  });
+
+  it('an interrupted escalation run that already asked counts against maxPerTask and is not redone, even with zero questions', async () => {
+    for (const questions of [[QUESTIONS[0]!], []]) {
+      const s = setup(failOncePicker(), (c) => (c.escalation = { maxPerTask: 1 }));
+      const task = addTask(s.store, { status: 'unverified' });
+      const run = s.store.agentRuns.insert({
+        id: newId('arun'), workspaceId: 'ws_a', taskId: task.id, role: 'escalation', model: MODEL, token: 'tok_esc', status: 'failed', startedAt: now(),
+        failureReason: INTERRUPTED_RUN_REASON,
+      });
+      s.store.decisions.insert({
+        id: newId('dec'), workspaceId: 'ws_a', agentRunId: run.id, role: 'escalation', model: MODEL, kind: 'decision',
+        payload: { tool: 'submit_escalation', questions }, refs: [task.id], promptVersion: '', createdAt: now(),
+      });
+      for (const q of questions) {
+        s.store.userRequests.insert({
+          id: newId('ureq'), workspaceId: 'ws_a', agentRunId: run.id, taskId: task.id, kind: 'escalation', details: q.question,
+          status: 'denied', createdAt: now(), optionsJson: { options: q.options, recommended: q.recommended, rationale: q.why },
+        });
+      }
+      const svc = startEscalations(s.deps);
+      services.push(svc);
+      await svc.idle();
+      expect(await runEscalation(s.deps, task.id), `${questions.length} question(s)`).toEqual([]);
+      expect(s.requests.filter((r) => r.kind === 'escalate'), `${questions.length} question(s)`).toEqual([]);
+    }
+  });
+
+  it('an escalation run the stop cut off does not count against escalation.maxPerTask: the task is escalated again', async () => {
+    const s = setup(failOncePicker(), (c) => (c.escalation = { maxPerTask: 1 }));
+    const task = addTask(s.store, { status: 'unverified' });
+    s.store.agentRuns.insert({
+      id: newId('arun'), workspaceId: 'ws_a', taskId: task.id, role: 'escalation', model: MODEL, token: 'tok_esc', status: 'running', startedAt: now(),
+    });
+    const svc = startEscalations(s.deps);
+    services.push(svc);
+    await resumeInterrupted(s.deps).done;
+    await until(() => s.store.userRequests.list({ taskId: task.id }).length === 2);
+    await svc.idle();
+    expect(s.requests.filter((r) => r.kind === 'escalate')).toHaveLength(1);
+    // The cap still holds for escalations that ran.
+    expect(await runEscalation(s.deps, task.id)).toEqual([]);
   });
 });

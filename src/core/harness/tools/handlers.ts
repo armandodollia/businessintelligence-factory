@@ -14,7 +14,7 @@ import type { CouncilIssueIn } from '../../council/merge.js'; // review council:
 import { isCouncilMemberRun, usedIssueIds } from '../../council/store.js'; // review council
 import { browserConfigured } from '../browser.js';
 import { isAllowedRunFile } from '../paths.js';
-import { taskOutputEvidence } from '../../research/outputs.js';
+import { keptByCitationOnly, taskOutputEvidence } from '../../research/outputs.js';
 import { pageCopyTitle, PRIVATE_TASK_TYPES, taskToolInputRefusal, taskToolRefusal } from '../../research/phases.js'; // stakeholder personas
 import { findReplay } from './idempotency.js';
 // Knowledge store KS-1: captures, captions, entity / applies_to, extraction, describe_artifact.
@@ -472,7 +472,16 @@ export function createToolHandlers(deps: ToolHandlerDeps): HandleTool {
         );
       });
       events.emit({ type: 'decision', workspaceId: ctx.workspaceId, decision: d });
-      return okData({ accepted: true });
+      const kept = task ? keptByCitationOnly(store, task, input) : [];
+      if (!kept.length) return okData({ accepted: true });
+      return okData({
+        accepted: true,
+        kept_by_citation: kept,
+        note:
+          'These outputs of earlier rounds stay current only because your deliverable names their ids, whatever it says ' +
+          'about them. If one was dropped or replaced, take its id out of the deliverable (for a recommendation, save its ' +
+          'replacement with replaces set to that id) and call submit_result again.',
+      });
     },
 
     async submit_review(ctx, input: ToolInput<'submit_review'>) {

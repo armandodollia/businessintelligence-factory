@@ -114,8 +114,14 @@ reviewer run (see [council.md](council.md)).
 The task's findings, recommendations, personas, competitors and symptom hypotheses take its final
 status (*verified*, *unverified* or *failed*). Outputs from an earlier round that the final submitted
 revision neither re-saved nor cited by id are *superseded* and never used (for example a "$10"
-finding corrected to "$20", or a claim dropped without replacement). The reviewer sees the content of
-the submitted outputs and their evidence ids.
+finding corrected to "$20", or a claim dropped without replacement). Any id written anywhere in the
+deliverable counts as cited, even in a note that it was replaced, so the revise prompt tells the agent
+not to write dropped or replaced ids, and `submit_result` names the earlier outputs the deliverable keeps
+only that way (`kept_by_citation`) so the agent can take a replaced one out. A recommendation is one row
+across revisions: saving it again with the same title updates it, and a revision under a new title names it
+in `replaces` (`save_recommendation`) and updates it too, so the old version never stays verified next to
+the new one. A rename onto the title of another of the task's recommendations is refused. The reviewer sees the
+content of the submitted outputs and their evidence ids.
 
 Only verified findings feed recommendation synthesis (from any node of the same business tree). On
 the Findings & Evidence page you can include an unverified finding (or exclude a verified one) with
@@ -140,7 +146,12 @@ multiple-choice questions about it (one option recommended, preselected) in the 
 banner. Once every question of that escalation is answered (not all dismissed), the task runs again
 through the review loop, with a fresh round budget, your answers and a summary of what its previous
 attempt did and why it failed review. A task with a reviewed deliverable starts again as a revision
-of it; otherwise the work is done again. At most `escalation.maxPerTask` escalations per task. Tasks of
+of it; otherwise the work is done again. At most `escalation.maxPerTask` escalations per task. A
+restart during a re-run continues it (requeued, with the same fresh budget), even when the task's phase has
+ended meanwhile, and raises no new escalation; so does a re-run an earlier start queued but did not get to,
+and one a restart left waiting for your answer goes on when you answer. A re-run you stopped (Stop research)
+stays stopped across restarts. An escalation run a restart cut off before it submitted its questions does not
+count: the task is escalated again at start. One that submitted them (even none) counts. Tasks of
 type `own_stakeholders` are never escalated (see [stakeholders.md](stakeholders.md)). Settings:
 [configuration.md](configuration.md#escalation).
 

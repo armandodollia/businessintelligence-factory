@@ -218,6 +218,87 @@ describe('Supervisor', () => {
     expect(maxActive).toBe(1);
   });
 
+  /** A supervisor whose fake runs start by name and end when the test says so. */
+  function slotRuns(limits: { workers: number; browsers: number }) {
+    const { sup } = setup((c) => {
+      c.limits.maxParallelWorkers = limits.workers;
+      c.limits.maxBrowserRuns = limits.browsers;
+      c.browser.mode = 'shared'; // per_run caps browser runs at 1
+    });
+    const started: string[] = [];
+    const finish = new Map<string, () => void>();
+    const run = (name: string, extra: Partial<RunOptions>) =>
+      sup.run({
+        ctx: baseCtx, prompt: 'p', systemPrompt: 's', needsBrowser: false, ...extra,
+        fake: () => new Promise<void>((r) => {
+          started.push(name);
+          finish.set(name, r);
+        }),
+      });
+    const until = async (cond: () => boolean) => {
+      for (const end = Date.now() + 3000; !cond(); await new Promise((r) => setTimeout(r, 5))) {
+        if (Date.now() > end) throw new Error(`timed out; started: ${started.join(', ')}`);
+      }
+    };
+    // The slots, read only to see that a run is where a test needs it before it acts.
+    const slots = sup as unknown as { workers: { inUse: number; waiting: number }; browsers: { inUse: number; waiting: number } };
+    return { started, finish, run, until, slots };
+  }
+
+  it('a run waiting for a browser slot holds no worker slot: reviews and non-browser runs start meanwhile', async () => {
+    const { started, finish, run, until } = slotRuns({ workers: 3, browsers: 2 });
+    const browserA = run('browserA', { needsBrowser: true });
+    const browserB = run('browserB', { needsBrowser: true });
+    const ac = new AbortController();
+    const browserC = run('browserC', { needsBrowser: true, signal: ac.signal });
+    const browserD = run('browserD', { needsBrowser: true });
+    await until(() => started.length === 2);
+    expect([...started].sort()).toEqual(['browserA', 'browserB']);
+    const review = run('review', { ctx: { ...baseCtx, role: 'reviewer' } });
+    // Two browser runs fill the browser slots; the third worker slot goes to the review, not to a waiting browser run.
+    await until(() => started.includes('review'));
+    expect(started).toHaveLength(3);
+
+    // A browser run cancelled while it waits leaves no slot behind; the next one takes the freed browser slot
+    // once a worker slot is free too.
+    ac.abort();
+    await expect(browserC).rejects.toThrow(/abort|cancel/i);
+    finish.get('browserA')!();
+    await browserA;
+    await until(() => started.includes('browserD'));
+    expect(started).not.toContain('browserC');
+    for (const name of ['browserB', 'review', 'browserD']) finish.get(name)!();
+    await Promise.all([browserB, review, browserD]);
+
+    // Every slot is back: three runs at once again, two of them with the browser.
+    started.length = 0;
+    const again = [run('w1', { needsBrowser: true }), run('w2', { needsBrowser: true }), run('w3', {})];
+    await until(() => started.length === 3);
+    for (const name of ['w1', 'w2', 'w3']) finish.get(name)!();
+    await Promise.all(again);
+  });
+
+  it('a run cancelled while it holds a browser slot and waits for a worker slot gives the browser slot back', async () => {
+    const { started, finish, run, until, slots } = slotRuns({ workers: 1, browsers: 1 });
+    const worker = run('worker', {});
+    await until(() => started.includes('worker'));
+    const ac = new AbortController();
+    // Takes the only browser slot, then waits for the worker slot.
+    const holder = run('holder', { needsBrowser: true, signal: ac.signal });
+    await until(() => slots.browsers.inUse === 1 && slots.workers.waiting === 1);
+    const next = run('next', { needsBrowser: true });
+    await until(() => slots.browsers.waiting === 1);
+    ac.abort();
+    await expect(holder).rejects.toThrow(/abort|cancel/i);
+    finish.get('worker')!();
+    await worker;
+    // The browser slot the cancelled run held went to the next browser run.
+    await until(() => started.includes('next'));
+    expect(started).toEqual(['worker', 'next']);
+    finish.get('next')!();
+    await next;
+  });
+
   it('fake mode: tool calls go through handlers, are recorded, and errors throw', async () => {
     const { dir, store, sup } = setup();
     let caught = '';

@@ -52,6 +52,15 @@ export function latestRerun(store: Store, task: Pick<Task, 'id' | 'workspaceId'>
 }
 
 /**
+ * Whether the task's current round is a re-run after an answered escalation: its rounds go on from the marker's
+ * `previousRound`, with a fresh review budget (`reviewRoundLimit`).
+ */
+export function inEscalationRerun(store: Store, task: Pick<Task, 'id' | 'workspaceId' | 'round'>): boolean {
+  const rerun = latestRerun(store, task);
+  return rerun !== undefined && task.round > rerun.previousRound;
+}
+
+/**
  * Whether a re-run started the work again (the worker's `work` step, in round `previousRound + 1`) and
  * did not go on as a revision. `rerunAfterEscalation` revises the deliverable when the last review left
  * issues to answer, and has the work done again otherwise: after a failed worker step, a review that

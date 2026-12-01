@@ -43,10 +43,12 @@ describe('buildBundle: shape', () => {
   });
 
   it('the manifest says the versions, the platform, the CLIs, the period, the level, the note and the rows per section', () => {
-    const b = build({ since: '2026-11-01T00:00:00.000Z', until: '2026-12-01T00:00:00.000Z', note: own('note') });
+    // Until tomorrow: the seeded runs start when the suite runs.
+    const until = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const b = build({ since: '2026-11-01T00:00:00.000Z', until, note: own('note') });
     expect(b.manifest).toMatchObject({
       format: BUNDLE_FORMAT, id: b.id, appVersion: '0.1.0', schemaVersion: w.store.schemaVersion(), platform: { os: 'darwin', arch: 'arm64', node: '25.0.0' },
-      clis: [{ name: 'claude', version: '2.1.0' }, { name: 'codex' }], period: { since: '2026-11-01T00:00:00.000Z', until: '2026-12-01T00:00:00.000Z' },
+      clis: [{ name: 'claude', version: '2.1.0' }, { name: 'codex' }], period: { since: '2026-11-01T00:00:00.000Z', until },
       level: 'standard', trees: 2,
     });
     expect(b.manifest.note).toContain(tokenOf(own('note')));

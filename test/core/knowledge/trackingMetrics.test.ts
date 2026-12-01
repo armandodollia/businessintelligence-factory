@@ -51,7 +51,9 @@ async function seeded() {
   const r1 = run('ws_a', 'worker', t1.id);
   await t.call(r1, 'search', { query: 'Pro seat' });
   await t.call(r1, 'search', { query: 'unicorn zebra' });
-  await t.call(r1, 'save_finding', { claim: 'Acme bills per seat', subject: 'Acme', evidence: [page.id], relation: 'new' });
+  const saved = await t.call<{ findingId: string }>(r1, 'save_finding', { claim: 'Acme bills per seat', subject: 'Acme', evidence: [page.id], relation: 'new' });
+  // Confirmed at T0 like the seeded facts, whatever day the suite runs (saved "now", it would be fresh at 2027-03-01 from 2026-12-01 on).
+  t.store.findings.update(saved.findingId, { lastConfirmedAt: T0 });
   // A screenshot without a caption and a quote that is not in the page: rejected saves.
   expect((await t.handle(r1, 'save_artifact', { kind: 'screenshot', mime: 'image/png', content_base64: 'iVBORw0KGgo=' })).ok).toBe(false);
   expect((await t.handle(r1, 'save_finding', {

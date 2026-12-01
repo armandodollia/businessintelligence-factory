@@ -12,8 +12,8 @@ import type { ToolInput, ToolName } from '../harness/tools/registry.js';
 import { policyPrompt } from '../policy/actionPolicy.js';
 import { loadPrompt, promptVersion, type CalibrationScope } from '../prompts/index.js';
 import { recordHarnessDecision, runAgent, type ResearchDeps } from '../research/deps.js';
-import { runHistory, runTaskTracked } from '../research/orchestrator.js';
-import { loopSettings, reviewContext, roleForTask } from '../research/reviewLoop.js';
+import { continueRerun, INTERRUPTED_RUN_REASON, runHistory, runTaskTracked } from '../research/orchestrator.js';
+import { reviewContext, roleForTask } from '../research/reviewLoop.js';
 import { taskMayAskUser } from '../research/phases.js'; // stakeholder personas
 import { defaultConfig } from '../config/schema.js'; // KS-5
 import type { PromptRead } from '../knowledge/promptReads.js'; // KS-5
@@ -31,7 +31,6 @@ import {
   type EscalationRerunPayload,
 } from './context.js';
 import { isAuditRun, isExperimentTask } from '../learning/runTags.js'; // learning loop WP-F
-import { councilFor } from '../council/settings.js'; // review council
 import { councilReviewDecisions, councilReviewOf, isCouncilMemberRun, upheldIssues } from '../council/store.js'; // review council
 
 /**
@@ -271,8 +270,7 @@ export async function runEscalation(deps: ResearchDeps, taskId: string): Promise
     return [];
   }
   if (escalationRequests(store, task).some((r) => r.status === 'pending')) return [];
-  const runs = store.agentRuns.list({ taskId, role: 'escalation' }).filter((r) => r.workspaceId === task.workspaceId);
-  if (runs.length >= settings.maxPerTask) return [];
+  if (escalationRuns(store, task).filter((r) => !cutOffBeforeAsking(store, r)).length >= settings.maxPerTask) return [];
   const system = escalationSystemPrompt(config, calibrationScope(store, config, task.workspaceId, { taskId: task.id }));
   const { prompt, reads } = escalationPromptWithReads(store, task, settings.maxQuestions, config); // KS-5
   const res = await runAgent(deps, {
@@ -282,6 +280,29 @@ export async function runEscalation(deps: ResearchDeps, taskId: string): Promise
     ...(reads.length ? { promptReads: reads } : {}),
   });
   return store.userRequests.list({ agentRunId: res.agentRunId, kind: ESCALATION_KIND });
+}
+
+/** The escalation agent runs of a task (own workspace), oldest first. */
+function escalationRuns(store: Store, task: Pick<Task, 'id' | 'workspaceId'>): AgentRun[] {
+  return store.agentRuns.list({ taskId: task.id, role: 'escalation' }).filter((r) => r.workspaceId === task.workspaceId);
+}
+
+/**
+ * An escalation run a server stop cut off (`resumeInterrupted`) before it called `submit_escalation` (with questions or
+ * none): it asked nothing, so it never counts against `escalation.maxPerTask`, and its task is escalated again.
+ */
+function cutOffBeforeAsking(store: Store, run: AgentRun): boolean {
+  return (
+    run.failureReason === INTERRUPTED_RUN_REASON &&
+    !store.decisions.list({ agentRunId: run.id }).some((d) => (d.payload as { tool?: unknown } | null)?.tool === 'submit_escalation')
+  );
+}
+
+/** Tasks whose latest escalation run a server stop cut off before it asked (`cutOffBeforeAsking`; `startEscalations`). */
+function cutOffEscalations(store: Store): string[] {
+  const latest = new Map<string, AgentRun>();
+  for (const run of store.agentRuns.list({ role: 'escalation' })) if (run.taskId) latest.set(run.taskId, run);
+  return [...latest.values()].filter((run) => cutOffBeforeAsking(store, run)).map((run) => run.taskId!);
 }
 
 export class EscalationError extends Error {
@@ -322,22 +343,10 @@ export function answerEscalation(
 }
 
 /**
- * Copy of `config` whose loop gives `type` a review budget up to round `maxRounds`. Review council: for
- * a council stage the budget is the stage's `rounds` (which replace `loop.maxRounds` for the type).
- */
-function withRoundBudget(config: BifConfig, type: Task['type'], maxRounds: number): BifConfig {
-  const perTaskType = { ...config.loop.perTaskType, [type]: { ...config.loop.perTaskType[type], maxRounds } };
-  const out = { ...config, loop: { ...config.loop, perTaskType } };
-  const stage = config.council?.stages?.[type];
-  if (!config.council || !stage) return out;
-  return { ...out, council: { ...config.council, stages: { ...config.council.stages, [type]: { ...stage, rounds: maxRounds } } } };
-}
-
-/**
  * Re-runs a task after its latest escalation was fully answered (no question pending, at least one
  * answered rather than dismissed), once per escalation. The previous outcome is recorded as an
  * `escalation_rerun` harness Decision on the escalation run (read back by `escalationRerunSection`);
- * the task then goes through the review loop again with a fresh round budget — as a revision of its
+ * the task then goes through the review loop again with a fresh round budget (`reviewRoundLimit`) — as a revision of its
  * deliverable when the last review raised issues, else as new work. Resolves with the final task,
  * or `undefined` when nothing was re-run.
  */
@@ -388,8 +397,8 @@ export async function rerunAfterEscalation(deps: ResearchDeps, taskId: string): 
         : { status: 'queued', step: 'work', round: startRound },
     );
   });
-  const maxRounds = councilFor(config, task.type)?.rounds ?? loopSettings(task.type, config).maxRounds;
-  return runTaskTracked(store.tasks.get(taskId)!, { ...deps, config: withRoundBudget(config, task.type, startRound + maxRounds - 1) });
+  // Its fresh review budget follows from the marker just recorded (`reviewRoundLimit`).
+  return runTaskTracked(store.tasks.get(taskId)!, deps);
 }
 
 export type EscalationService = {
@@ -403,7 +412,9 @@ export type EscalationService = {
  * Wires escalations to the event bus: a `task_status` of `unverified` / `failed` runs the
  * escalation agent; an answered escalation question re-runs its task once every question of that
  * escalation is answered. On start, re-runs tasks whose escalation was answered while the server
- * was down. Work is deduplicated per task and never throws into the bus.
+ * was down, and escalates again tasks whose escalation run the stop cut off before it asked anything. An answer to
+ * another request of a re-run a restart left waiting, in an ended phase, runs that re-run on (`continueRerun`). Work
+ * is deduplicated per task and never throws into the bus.
  */
 export function startEscalations(deps: ResearchDeps): EscalationService {
   const inflight = new Set<Promise<unknown>>();
@@ -427,12 +438,21 @@ export function startEscalations(deps: ResearchDeps): EscalationService {
     } else if (e.type === 'user_request_resolved' && e.request.kind === ESCALATION_KIND && e.request.taskId) {
       const taskId = e.request.taskId;
       track(`rerun:${taskId}`, () => rerunAfterEscalation(deps, taskId));
+    } else if (e.type === 'user_request_resolved' && e.request.taskId) {
+      // A re-run a restart left waiting for this answer, in a phase that has ended: no drain loop takes it up. Its own
+      // key: an escalation re-run of the task still in flight must not swallow it (`continueRerun` skips a task at work).
+      const taskId = e.request.taskId;
+      track(`continue:${taskId}`, () => continueRerun(deps, taskId));
     }
   });
   const answeredTasks = new Set(
     deps.store.userRequests.list({ kind: ESCALATION_KIND }).flatMap((r) => (r.taskId && r.status !== 'pending' ? [r.taskId] : [])),
   );
   for (const taskId of answeredTasks) track(`rerun:${taskId}`, () => rerunAfterEscalation(deps, taskId));
+  // Read once the start's recovery (`resumeInterrupted`, called right after this) has closed the runs it found running.
+  track('escalations cut off by a stop', async () => {
+    for (const taskId of cutOffEscalations(deps.store)) track(`escalation:${taskId}`, () => runEscalation(deps, taskId));
+  });
   return {
     stop: off,
     async idle() {

@@ -8,6 +8,7 @@ import { uploadInternal } from '../../../src/core/internal/uploads.js';
 import { mergeEntities, resolveEntity } from '../../../src/core/knowledge/entities.js';
 import { ingestorFor } from '../../../src/core/knowledge/ingest.js';
 import { runIsUploadExposed } from '../../../src/core/knowledge/retrievalLog.js';
+import { reviewerRunInput } from '../../../src/core/research/reviewLoop.js';
 import { scopeFor } from '../../../src/core/knowledge/scope.js';
 import type { Store } from '../../../src/core/store/db.js';
 import { knowledgeRepos, newId } from '../../../src/core/store/repos.js';
@@ -55,6 +56,164 @@ describe('reviewer slice (design §9)', () => {
     expect(ex.items.filter((i) => i.type === 'evidence')).toEqual([]);
     // No search, card or list for reviewers (role table).
     expect((await t.handle(r, 'search', { query: 'acme' })).ok).toBe(false);
+  });
+
+  it('ids the deliverable cites are in the slice, except upload-derived ones; the prompt names the cited ids it cannot open', async () => {
+    const t = ks4(opened);
+    const pub = await t.page('ws_a', 'Public page: Acme Pro costs 12 dollars.');
+    const up = uploadInternal('ws_a', { name: 'board.txt', bytes: new TextEncoder().encode('Confidential: churn rose to 14 percent.'), mime: 'text/plain' }, t);
+    await ingestorFor(t).idle();
+    const otherTasks = t.fact('ws_a', 'Acme Pro costs 12 dollars', { evidence: [pub.id], taskId: 'tsk_other' });
+    const fromUpload = t.fact('ws_a', 'Churn rose to 14 percent', { evidence: [up.id], taskId: 'tsk_other' });
+    const symptom = t.store.symptoms.insert({ id: newId('sym'), workspaceId: 'ws_a', kind: 'symptom', title: 'Renewals down', detail: 'd', criteria: {}, evidence: [] });
+    const hypothesis = t.store.symptomHypotheses.insert({
+      id: newId('hyp'), workspaceId: 'ws_a', symptomId: symptom.id, hypothesis: 'Pricing drives churn', confidence: 60, evidence: [otherTasks.id],
+      createdAt: 'now', taskId: 'tsk_other', status: 'verified',
+    });
+    const unit = 'unit_01M8QXGTBJK1NAPDZME5AYJBN1';
+    const tk = task(t, { result: { summary: `Grounded in ${otherTasks.id}, ${fromUpload.id}, ${symptom.id}, ${hypothesis.id} and ${unit}` } });
+    const r = t.ctx('ws_a', 'reviewer', { taskId: tk.id });
+    for (const id of [otherTasks.id, symptom.id, hypothesis.id]) expect((await t.handle(r, 'expand', { id })).ok, id).toBe(true);
+    // Upload-derived text is not opened for a reviewer by a citation alone; an id expand serves no kind of is not either.
+    for (const id of [fromUpload.id, unit]) expect(await t.handle(r, 'expand', { id })).toEqual({ ok: false, error: `item '${id}' not found` });
+    const { prompt } = reviewerRunInput({ store: t.store, config: t.config }, tk, 1);
+    const section = prompt.slice(prompt.indexOf('## Ids you can open'));
+    expect(section).toContain(`${fromUpload.id}, ${unit}`);
+    for (const id of [otherTasks.id, symptom.id, hypothesis.id]) expect(section).not.toContain(id);
+  });
+
+  describe('a citation alone opens nothing upload-derived, private or unchecked (council round 1, A-D)', () => {
+    /** Reviewer run and prompt section of a task whose deliverable cites `ids`. */
+    const citing = (t: ReturnType<typeof ks4>, ids: string[]) => {
+      const tk = task(t, { result: { summary: `Grounded in ${ids.join(', ')}` } });
+      const section = () => {
+        const { prompt } = reviewerRunInput({ store: t.store, config: t.config }, t.store.tasks.get(tk.id)!, 1);
+        return prompt.slice(prompt.indexOf('## Ids you can open'));
+      };
+      return { tk, r: t.ctx('ws_a', 'reviewer', { taskId: tk.id }), section };
+    };
+    const capture = (t: ReturnType<typeof ks4>, artifactId: string, extra: Record<string, unknown>) =>
+      knowledgeRepos(t.store).artifactCaptures.insert({ id: newId('cap'), artifactId, workspaceId: 'ws_a', capturedAt: new Date().toISOString(), ...extra });
+    const closed = async (t: ReturnType<typeof ks4>, c: ReturnType<typeof citing>, id: string, tool: 'expand' | 'read_artifact' = 'expand') => {
+      const r = tool === 'expand' ? await t.handle(c.r, 'expand', { id }) : await t.handle(c.r, 'read_artifact', { artifact_id: id, mode: 'text' });
+      expect(r.ok, `${tool} ${id}`).toBe(false);
+      expect(c.section(), id).toContain(id);
+    };
+
+    it('an upload cited in the deliverable cannot be read', async () => {
+      const t = ks4(opened);
+      const up = uploadInternal('ws_a', { name: 'board.txt', bytes: new TextEncoder().encode('Confidential: churn rose to 14 percent.'), mime: 'text/plain' }, t);
+      await ingestorFor(t).idle();
+      const c = citing(t, [up.id]);
+      await closed(t, c, up.id, 'read_artifact');
+      await closed(t, c, up.id);
+    });
+
+    it('an entity card is never opened by a citation (it lists upload facts and internal personas around the entity)', async () => {
+      const t = ks4(opened);
+      const up = uploadInternal('ws_a', { name: 'board.txt', bytes: new TextEncoder().encode('Churn rose to 14 percent.'), mime: 'text/plain' }, t);
+      await ingestorFor(t).idle();
+      const ent = resolveEntity(t.store, scopeFor(t.store, 'ws_a'), { kind: 'topic', name: 'Churn' });
+      t.fact('ws_a', 'Churn rose to 14 percent', { evidence: [up.id], entityId: ent.id });
+      t.store.personas.insert({
+        id: newId('per'), workspaceId: 'ws_a', slug: 'stk-cfo', segment: 'CFO', profile: {}, agentMdPath: '/tmp/x.md', version: 1, kind: 'stakeholder',
+        stakeholderType: 'leader', subjectKind: 'own', status: 'verified', entityId: ent.id,
+      });
+      await closed(t, citing(t, [ent.id]), ent.id);
+    });
+
+    it('an artifact the task saved is opened, with its chunks; one with a caption by an upload-exposed run is not', async () => {
+      const t = ks4(opened);
+      const up = uploadInternal('ws_a', { name: 'board.txt', bytes: new TextEncoder().encode('Churn rose to 14 percent.'), mime: 'text/plain' }, t);
+      await ingestorFor(t).idle();
+      const clean = await t.page('ws_a', 'Public page: Acme Pro costs 12 dollars.');
+      const labelled = await t.page('ws_a', 'Public page: Acme Basic costs 5 dollars.');
+      const other = await t.page('ws_a', 'Another task saved this page.');
+      const c = citing(t, [clean.id, labelled.id, other.id]);
+      for (const a of [clean, labelled]) capture(t, a.id, { taskId: c.tk.id });
+      // A later capture of the second page by a run that read the upload: its caption is upload-derived text.
+      const exposed = t.ctx('ws_a');
+      await t.handle(exposed, 'expand', { id: up.id });
+      capture(t, labelled.id, { agentRunId: exposed.agentRunId, description: 'Board says churn rose to 14 percent' });
+      expect((await t.handle(c.r, 'read_artifact', { artifact_id: clean.id, mode: 'text' })).ok).toBe(true);
+      const chunk = knowledgeRepos(t.store).chunks.list({ artifactId: clean.id })[0]!;
+      expect((await t.handle(c.r, 'expand', { id: chunk.id })).ok).toBe(true);
+      expect(c.section()).not.toContain(clean.id);
+      await closed(t, c, labelled.id);
+      // Another task's page, cited but not saved by this task.
+      await closed(t, c, other.id, 'read_artifact');
+    });
+
+    it('a flow, a review mention and a chunk of an artifact outside the slice are closed and named as such', async () => {
+      const t = ks4(opened);
+      const pageOutside = await t.page('ws_a', 'Unrelated page.');
+      const chunk = knowledgeRepos(t.store).chunks.list({ artifactId: pageOutside.id })[0]!;
+      const flow = 'flw_01M8R51Q12TYM2APQHWJK23VSA';
+      const mention = 'rvm_01M8QYCQ5FBCP1XMPK9AZBZT3D';
+      const c = citing(t, [chunk.id, flow, mention]);
+      for (const id of [chunk.id, flow, mention]) await closed(t, c, id);
+    });
+
+    it('a fact written by an upload-exposed task is closed, as the default export leaves it out (council round 2, N)', async () => {
+      const t = ks4(opened);
+      const up = uploadInternal('ws_a', { name: 'metrics.txt', bytes: new TextEncoder().encode('Private: ARR is 4.2M.'), mime: 'text/plain' }, t);
+      await ingestorFor(t).idle();
+      const pub = await t.page('ws_a', 'Public page about Acme pricing.');
+      // A worker reads the upload, then saves its private metric as a finding citing only the public page.
+      const writer = task(t, { status: 'running' });
+      const w = t.ctx('ws_a', 'worker', { taskId: writer.id });
+      t.store.agentRuns.insert({ id: w.agentRunId, workspaceId: 'ws_a', taskId: writer.id, role: 'worker', model: w.model, token: w.agentRunId, status: 'done', startedAt: new Date().toISOString() });
+      expect((await t.handle(w, 'read_artifact', { artifact_id: up.id, mode: 'text' })).ok).toBe(true);
+      const saved = await t.call<{ findingId: string }>(w, 'save_finding', { claim: 'Acme ARR is 4.2M', subject: 'Acme', evidence: [pub.id], relation: 'new' });
+      t.store.findings.update(saved.findingId, { status: 'verified' });
+      const c = citing(t, [saved.findingId]);
+      await closed(t, c, saved.findingId);
+    });
+
+    it('an artifact is judged in tree scope too: a sibling node\'s caption by an upload-exposed run closes it (O)', async () => {
+      const t = ks4(opened);
+      // The reviewed task is in Acme Payments (ws_c); the caption comes from its sibling Acme Labs (ws_d).
+      const up = uploadInternal('ws_d', { name: 'board.txt', bytes: new TextEncoder().encode('Churn rose to 14 percent.'), mime: 'text/plain' }, t);
+      await ingestorFor(t).idle();
+      const page = await t.page('ws_c', 'Public page: Acme Basic costs 5 dollars.');
+      const tk = task(t, { workspaceId: 'ws_c', result: { summary: `Grounded in ${page.id}` } });
+      capture(t, page.id, { workspaceId: 'ws_c', taskId: tk.id });
+      const exposed = t.ctx('ws_d');
+      await t.handle(exposed, 'expand', { id: up.id });
+      capture(t, page.id, { workspaceId: 'ws_d', agentRunId: exposed.agentRunId, description: 'Board says churn rose to 14 percent' });
+      const r = t.ctx('ws_c', 'reviewer', { taskId: tk.id });
+      expect((await t.handle(r, 'expand', { id: page.id, scope: 'tree' })).ok).toBe(false);
+      expect((await t.handle(r, 'expand', { id: page.id })).ok).toBe(false);
+      const { prompt } = reviewerRunInput({ store: t.store, config: t.config }, t.store.tasks.get(tk.id)!, 1);
+      expect(prompt.slice(prompt.indexOf('## Ids you can open'))).toContain(page.id);
+    });
+
+    it('evidence withheld from the task (another task\'s private page copy) is not offered and is named as closed (P)', async () => {
+      const t = ks4(opened);
+      const own = task(t, { type: 'own_stakeholders', status: 'running' });
+      const copy = await t.page('ws_a', 'Private page copy of the CFO profile.', { taskId: own.id });
+      const tk = task(t, { result: { summary: 'Acme has a CFO' } });
+      t.fact('ws_a', 'Acme has a CFO', { taskId: tk.id, evidence: [copy.id], status: 'pending', taskRound: 1 });
+      const r = t.ctx('ws_a', 'reviewer', { taskId: tk.id });
+      expect((await t.handle(r, 'read_artifact', { artifact_id: copy.id, mode: 'text' })).ok).toBe(false);
+      const { prompt } = reviewerRunInput({ store: t.store, config: t.config }, t.store.tasks.get(tk.id)!, 1);
+      const offered = prompt.slice(prompt.indexOf('## Evidence artifact ids'), prompt.indexOf('## Ids you can open'));
+      expect(offered).not.toContain(copy.id);
+      expect(prompt.slice(prompt.indexOf('## Ids you can open'))).toContain(copy.id);
+    });
+
+    it('a user persona and an own stakeholder\'s record are closed; an external persona opens', async () => {
+      const t = ks4(opened);
+      const base = { workspaceId: 'ws_a', profile: {}, agentMdPath: '/tmp/x.md', version: 1, status: 'verified' as const };
+      const user = t.store.personas.insert({ ...base, id: newId('per'), slug: 'you', segment: 'You', kind: 'user' } as never);
+      const cfo = t.store.personas.insert({ ...base, id: newId('per'), slug: 'stk-cfo', segment: 'CFO', kind: 'stakeholder', stakeholderType: 'leader', subjectKind: 'own' } as never);
+      const buyer = t.store.personas.insert({ ...base, id: newId('per'), slug: 'buyer', segment: 'Small agencies' } as never);
+      const c = citing(t, [user.id, cfo.id, buyer.id]);
+      await closed(t, c, user.id);
+      await closed(t, c, cfo.id);
+      expect((await t.handle(c.r, 'expand', { id: buyer.id })).ok).toBe(true);
+      expect(c.section()).not.toContain(buyer.id);
+    });
   });
 
   it('escalation runs get the same slice; a reviewer without a task reads nothing', async () => {

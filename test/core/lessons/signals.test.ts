@@ -84,6 +84,23 @@ describe('lesson signals (one business tree, every source)', () => {
     expect(p!.text).toMatch(/fewer, broader terms/);
   });
 
+  it('a read outside a reviewer\'s review slice is a knowledge-store signal, never an action-policy block', () => {
+    const t = lessonsSetup(opened);
+    const xs = [t.task(t.a.id), t.task(t.a.id), t.task(t.a.id)];
+    for (const x of xs) {
+      const reviewer = t.run(t.a.id, { role: 'reviewer', taskId: x.task.id });
+      for (const action of ['expand', 'read_artifact']) {
+        recordPolicyEvent(t.store, { workspaceId: t.a.id, agentRunId: reviewer.id, taskId: x.task.id, role: 'reviewer', kind: 'blocked', action, site: 'knowledge:out_of_slice' });
+      }
+    }
+    const got = collectLessonSignals(t.store, t.a.id, {}, t.config).filter((s) => s.role === 'reviewer');
+    expect(new Set(got.map((s) => `${s.source}|${s.category}`))).toEqual(new Set(['knowledge|knowledge:out_of_slice']));
+    const [p] = evaluateLessons(t, t.a.id);
+    expect(p).toMatchObject({ category: 'knowledge:out_of_slice', role: 'reviewer' });
+    expect(p!.text).toMatch(/review slice/);
+    expect(p!.text).not.toMatch(/action policy|do not attempt/i);
+  });
+
   it('classifies failures and keeps free-text policy actions out of categories', () => {
     expect(failureClass('idle timeout: no activity for 100 ms')).toBe('timeout');
     expect(failureClass('rate limited; gave up after 3 attempts')).toBe('rate_limited');

@@ -67,9 +67,9 @@ describe('ClaudeAdapter', () => {
 
   it('a built-in BIF has not sorted, or a missing one a run relies on, is reported once per server start; the run goes on', () => {
     const init = (tools: string[]) => JSON.stringify({ type: 'system', subtype: 'init', claude_code_version: '9.9.9', tools });
-    const today = [...CLAUDE_OFFERED_TOOLS, 'mcp__bif__save_finding', 'mcp__browser__browser_tabs'];
+    const today = { tools: [...CLAUDE_OFFERED_TOOLS, 'mcp__bif__save_finding', 'mcp__browser__browser_tabs'], agents: [] };
     expect(builtinToolChange(today)).toBeUndefined();
-    const changed = builtinToolChange(['Agent', 'Bash', 'Read', 'Teleport', 'ToolSearch', 'WebFetch', 'mcp__bif__save_finding']);
+    const changed = builtinToolChange({ tools: ['Agent', 'Bash', 'Read', 'Teleport', 'ToolSearch', 'WebFetch', 'mcp__bif__save_finding'], agents: [] });
     expect(changed).toEqual({ unsorted: ['Agent', 'Teleport'], missing: ['WebSearch'] });
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -91,6 +91,24 @@ describe('ClaudeAdapter', () => {
       off.buildCommand({ ...spec, offline: true });
       off.parseLine(init(['mcp__bif__save_persona']).replace('9.9.9', '9.9.8'));
       expect(cliNotices().some((n) => n.includes('9.9.8'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('WebFetch through the web-fetch sub-agent (Claude Code 2.1.332) is not reported missing; without the sub-agent tool it is', () => {
+    // The 2.1.332 init event: no WebFetch among the tools, a `web-fetch` agent the run starts with Task.
+    const tools = ['Task', 'Bash', 'Edit', 'Monitor', 'Read', 'TaskStop', 'ToolSearch', 'WebSearch', 'Write', 'mcp__bif__expand'];
+    expect(builtinToolChange({ tools, agents: ['Explore', 'web-fetch'] })).toBeUndefined();
+    expect(builtinToolChange({ tools, agents: ['Explore'] })).toEqual({ unsorted: [], missing: ['WebFetch'] });
+    expect(builtinToolChange({ tools: tools.filter((t) => t !== 'Task'), agents: ['web-fetch'] })).toEqual({ unsorted: [], missing: ['WebFetch'] });
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const a = new ClaudeAdapter();
+      a.buildCommand(spec);
+      a.parseLine(JSON.stringify({ type: 'system', subtype: 'init', claude_code_version: '9.9.7', tools, agents: ['web-fetch'] }));
+      expect(cliNotices().some((n) => n.includes('9.9.7'))).toBe(false);
     } finally {
       warn.mockRestore();
     }

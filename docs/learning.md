@@ -105,7 +105,8 @@ Per role and per business, BIF watches recurring problems:
 - policy denials;
 - your exclusions, corrections and rating disagreements on an agent's output;
 - knowledge-store signals (zero-result searches, unused reads, duplicates, missing captions, rejected
-  quotes);
+  quotes, and a reviewer's reads outside its task's review slice: those are slice scoping, not an action
+  the policy refuses, so their lesson says which ids a reviewer can open);
 - reviewer-audit misses (below);
 - planted defects the reviewer passed (below);
 - signals other features record (`recordLessonSignal`; a note is kept only when it names a task, run

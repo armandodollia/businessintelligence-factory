@@ -83,6 +83,18 @@ export function citedOutputIds(result: unknown): Set<string> {
 }
 
 /**
+ * Outputs of `task` from an earlier round that the deliverable `result` keeps current only by naming their ids: not
+ * re-saved in the task's current round. A mention keeps an output whatever it says (a note that it was replaced
+ * included), so `submit_result` names these to the worker.
+ */
+export function keptByCitationOnly(store: Store, task: Task, result: unknown): string[] {
+  const cited = citedOutputIds(result);
+  return allOutputs(taskOutputs(store, task))
+    .filter((o) => o.status !== 'superseded' && o.taskRound !== undefined && o.taskRound < task.round && cited.has(o.id))
+    .map((o) => o.id);
+}
+
+/**
  * Ids of the task's current outputs: (re-)saved in its final submitted round
  * (`task.submittedRound`; before any submission: the latest round with outputs) by an attempt no requeue abandoned,
  * or cited by id in its submitted deliverable. Outputs without a recorded round (created before migration 11/13) are

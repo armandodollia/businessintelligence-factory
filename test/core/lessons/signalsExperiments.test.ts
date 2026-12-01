@@ -47,7 +47,7 @@ describe('lesson signals leave experiment and audit runs out by default', () => 
         workspaceId: t.a.id, kind: 'include_override', targetType: 'finding', targetId: newId('fnd'), afterJson: { include: false },
         agentRunId: run.id, promptVersion: run.promptVersion ?? 'pv',
       });
-      recordPolicyEvent(t.store, { workspaceId: t.a.id, agentRunId: run.id, taskId, role: run.role, kind: 'blocked', action: 'expand', site: 'knowledge:out_of_slice' });
+      recordPolicyEvent(t.store, { workspaceId: t.a.id, agentRunId: run.id, taskId, role: run.role, kind: 'blocked', action: 'Payment entry on checkout page' });
       t.store.db.prepare("UPDATE agent_runs SET status = 'failed', failure_reason = 'tool crashed' WHERE id = ?").run(run.id);
     };
     signalsFor(normal.worker, normal.task.id);

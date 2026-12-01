@@ -222,17 +222,28 @@ export function scoringToolHandlers(): Partial<Record<ToolName, ExtraToolHandler
       const bad = checkRecommendationCriteria(input.criteria);
       if (bad) return fail(bad);
       // Idempotent per (task, title): a replay (or a revision re-saving it) updates the existing
-      // recommendation instead of creating a duplicate.
-      const replay = findReplay(store, ctx, 'save_recommendation', 'task', (p) => {
+      // recommendation instead of creating a duplicate. A revision under a new title names the one it
+      // revises (`replaces`), which is updated the same way: the task never keeps both versions.
+      const sameTitle = findReplay(store, ctx, 'save_recommendation', 'task', (p) => {
         const prior = store.recommendations.get(String(p.recommendationId));
         return !!prior && titleKey(prior.title) === titleKey(input.title);
       });
+      const replay = input.replaces === undefined ? sameTitle : findReplay(store, ctx, 'save_recommendation', 'task', (p) => p.recommendationId === input.replaces);
+      if (input.replaces !== undefined && !replay) return fail(`replaces '${input.replaces}' is not a recommendation this task saved`);
+      // A rename onto the title of another of the task's recommendations would leave two with one title.
+      const taken = input.replaces !== undefined && sameTitle ? (sameTitle.payload as { recommendationId: string }).recommendationId : undefined;
+      if (taken !== undefined && taken !== input.replaces) {
+        return fail(`title '${input.title}' is already recommendation ${taken} of this task: revise that one (same title, or replaces: '${taken}'), or choose another title`);
+      }
       if (replay) {
         const id = (replay.payload as { recommendationId: string }).recommendationId;
         const prior = store.recommendations.get(id)!;
-        const next = { ...prior, summary: input.summary, criteria: input.criteria, findingIds: input.finding_ids };
+        // A same-title re-save keeps the title as first written (its key matched); a `replaces` revision renames it.
+        const title = input.replaces !== undefined ? input.title : prior.title;
+        const next = { ...prior, title, summary: input.summary, criteria: input.criteria, findingIds: input.finding_ids };
         const priority = computePriority(next, config.scoring);
         const changed =
+          prior.title !== next.title ||
           prior.summary !== next.summary ||
           stableJson(prior.criteria) !== stableJson(next.criteria) ||
           stableJson([...prior.findingIds].sort()) !== stableJson([...next.findingIds].sort());
@@ -256,7 +267,7 @@ export function scoringToolHandlers(): Partial<Record<ToolName, ExtraToolHandler
         if (input.priority !== undefined) payload.agentPriority = input.priority;
         const decision = scoreDecision(ctx, payload, [id, ...input.finding_ids]);
         store.transaction(() => {
-          store.recommendations.update(id, { summary: next.summary, criteria: next.criteria, findingIds: next.findingIds, priority, ...tracking });
+          store.recommendations.update(id, { title: next.title, summary: next.summary, criteria: next.criteria, findingIds: next.findingIds, priority, ...tracking });
           store.decisions.insert(decision);
         });
         events.emit({ type: 'decision', workspaceId: ctx.workspaceId, decision });

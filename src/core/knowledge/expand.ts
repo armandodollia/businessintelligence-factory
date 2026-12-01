@@ -41,7 +41,7 @@ import { getEntity } from './entities.js';
 import { normalizeText } from './extract/index.js';
 import { factFreshness, isFactUsable, lineageVersions } from './facts.js';
 import { assemblePage, boundedText, laterPageNeed, type PageItem } from './paging.js';
-import { artifactLabelPieces, capturePiece, entityNamePiece, expectedPiece, itemIsUploadDerived, piecesUploadDerived, servedIsUploadDerived, type ServedPiece } from './provenance.js';
+import { artifactLabelPieces, capturePiece, entityNamePiece, expectedPiece, itemIsExcluded, itemIsUploadDerived, piecesUploadDerived, servedIsUploadDerived, type ServedPiece } from './provenance.js';
 import {
   aroundVisible, artifactInNodeScope, entityVisibleIn, factInNodeScope, inSlice, internalWithheld, outsideScopeNote, readableById,
   sourceLabel, usableOnly, type ReadEnv, type ReadOutput, type Recover,
@@ -786,20 +786,44 @@ export function assertEntityReadable(env: ReadEnv, id: string): void {
 
 export type ExpandInput = { id: string; around?: number; cursor?: string };
 
+/** The record type of `id` by its prefix (`RECORD_PREFIX`), if it is a typed record. */
+const recordTypeOf = (id: string): string | undefined => Object.entries(RECORD_PREFIX).find(([p]) => id.startsWith(p))?.[1];
+
+/** Everything `expand` of `id` serves, before paging. Throws the "not found" of an id the reader cannot open. */
+function expansion(env: ReadEnv, id: string, around: number): Built {
+  if (id.startsWith('fnd_')) return expandFact(env, id);
+  if (id.startsWith('art_')) return expandArtifact(env, id);
+  if (id.startsWith('chk_')) return expandChunk(env, id, around);
+  if (id.startsWith('ent_')) return expandEntity(env, id);
+  if (env.store.workspaces.get(id)) return expandNode(env, id);
+  const type = recordTypeOf(id);
+  if (!type) throw expandNotFound(id);
+  return expandRecord(env, id, type);
+}
+
 export function runExpand(env: ReadEnv, input: ExpandInput, budget: number, key: string): ReadOutput {
-  const id = input.id;
+  return finish(env, expansion(env, input.id, input.around ?? 0), budget, key, input.cursor, input.id);
+}
+
+/**
+ * Whether `expand` of `id` for `env` serves nothing upload-derived or held back, judged on every page of what it
+ * serves: the header and each item's flag, every result it lists by the default export's exclusion
+ * (`itemIsExcluded`: upload-derived, or written by an upload-exposed run or task, or citing such an output), every
+ * piece of text it renders, and for an artifact every chunk of its text (`read_artifact`). False for an id the reader
+ * cannot open at all.
+ */
+export function expansionServesOnlyPublic(env: ReadEnv, id: string): boolean {
   let b: Built;
-  if (id.startsWith('fnd_')) b = expandFact(env, id);
-  else if (id.startsWith('art_')) b = expandArtifact(env, id);
-  else if (id.startsWith('chk_')) b = expandChunk(env, id, input.around ?? 0);
-  else if (id.startsWith('ent_')) b = expandEntity(env, id);
-  else if (env.store.workspaces.get(id)) b = expandNode(env, id);
-  else {
-    const type = Object.entries(RECORD_PREFIX).find(([p]) => id.startsWith(p))?.[1];
-    if (!type) throw expandNotFound(id);
-    b = expandRecord(env, id, type);
+  try {
+    b = expansion(env, id, 0);
+  } catch {
+    return false;
   }
-  return finish(env, b, budget, key, input.cursor, id);
+  const { store } = env;
+  if (b.upload || b.items.some((i) => i.upload)) return false;
+  if ([...b.headerRefs, ...b.items.flatMap((i) => i.refs)].some((r) => itemIsExcluded(store, r.id))) return false;
+  if (piecesUploadDerived(store, [...b.headerPieces, ...b.items.flatMap((i) => i.pieces ?? [])])) return false;
+  return !id.startsWith('art_') || !artifactChunks(store, id).some((c) => c.uploadDerived === true);
 }
 
 export type ReadArtifactMode = 'outline' | 'text' | 'image' | 'raw';

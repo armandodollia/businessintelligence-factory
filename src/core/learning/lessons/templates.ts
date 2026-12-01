@@ -110,6 +110,8 @@ function instruction(category: string, role: Role): string {
           return 'describe every screenshot when you save it: what is on it that matters (at least 20 characters)';
         case 'rejected_quote':
           return 'quote evidence exactly as it appears in the artifact text';
+        case 'out_of_slice':
+          return "open only the ids your review prompt shows (the task's outputs, their evidence and the ids its deliverable cites); other ids are outside the task's review slice and answer \"not found\"";
         default:
           return `avoid the knowledge-store problem "${a ?? 'unknown'}"`;
       }
@@ -172,7 +174,7 @@ export function categoryLabel(category: string): string {
     case 'rating':
       return `rating disagreements: ${b} (${a})`;
     case 'knowledge':
-      return `knowledge store: ${a}`;
+      return a === 'out_of_slice' ? "knowledge store: reads outside the task's review slice" : `knowledge store: ${a}`;
     case 'retro':
       return 'retro prompt edit';
     default:

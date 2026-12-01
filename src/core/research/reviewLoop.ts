@@ -5,7 +5,7 @@ import type { RunOutcome } from '../harness/supervisor.js';
 import { getRunOutputs, validScore, type ReviewIssue } from '../harness/tools/handlers.js';
 import { loadPrompt, promptVersion } from '../prompts/index.js';
 import { calibrationScope } from '../scoring/calibration.js';
-import { escalationRerunSection, ESCALATION_KIND } from '../escalation/context.js'; // WP-D
+import { escalationRerunSection, ESCALATION_KIND, latestRerun } from '../escalation/context.js'; // WP-D
 import { policyDenialsSection } from '../policy/policyEvents.js'; // WP-D
 import type { Finding, Persona, Role, Task, TaskType } from '../types.js';
 import { sameTree } from '../workspace/tree.js';
@@ -17,9 +17,12 @@ import { recordTaskEndOutcomes, taskLastReviewDecision } from '../learning/outco
 import { maxReasserts, recordReviewRound, recordRevisionResponses, reviewerDisputeSection, workerDisputeSection } from '../learning/reviewIssues.js';
 import { workerSystemPrompt, reviewerSystemPrompt } from './systemPrompts.js';
 import { formerColleagues, stakeholderTaskSection } from '../stakeholders/personas.js'; // stakeholder personas
+import { holdsInternal } from '../stakeholders/kinds.js';
+import { artifactWithheld } from '../stakeholders/withheld.js';
 import { defaultConfig } from '../config/schema.js'; // KS-2
 import { liveObservations, reviewFactContext, type ReviewFactContext } from '../knowledge/factReview.js'; // KS-2
-import type { ReviewSlice } from '../knowledge/readCommon.js'; // KS-4
+import { inSlice, type ReviewSlice } from '../knowledge/readCommon.js'; // KS-4
+import { citedItemOpenable } from '../knowledge/tools.js';
 import { briefingBudget, fitBriefing, promptReadsOf, synthesisBriefing, taskRecheckFactIds, workerBriefing, type BriefLine, type Briefing } from '../knowledge/briefing.js'; // KS-5
 import type { PromptRead } from '../knowledge/promptReads.js'; // KS-5
 import { servedLine } from '../knowledge/texts.js'; // KS-5
@@ -64,14 +67,14 @@ export function roleForTask(task: Pick<Task, 'type'>): Role {
   return task.type === 'synthesize_recommendations' ? 'synthesizer' : 'worker';
 }
 
-const ARTIFACT_ID = /\bart_[0-9A-Z]{26}\b/g;
-
 /** Longest output text (claim, summary, hypothesis) shown to a reviewer (chars, after redaction). */
 const OUTPUT_TEXT = 1500;
 
 export type ReviewContext = {
-  /** Evidence artifact ids: of the task's current outputs (transitively) and cited in the deliverable. */
+  /** Evidence artifact ids of the task's current outputs (transitively) that its reviewer can read. */
   evidence: string[];
+  /** Evidence ids of those outputs held back from its reviewer (another task's withheld page copies: `artifactWithheld`). */
+  withheld: string[];
   /** Prompt section with the content of the task's submitted outputs (empty when it has none). */
   outputs: string;
   /** Knowledge store KS-2: prior claims, confirmations / retractions and quotes shown (logged as a read). */
@@ -144,7 +147,6 @@ export function reviewContext(
   // change), so the layer is shown here, with its evidence, and nothing else of the persona.
   const followed = followedColleagues(store, task);
   for (const p of followed) for (const a of layerEvidence(p, task.id)) ids.add(a);
-  if (task.result !== undefined) for (const m of JSON.stringify(task.result).matchAll(ARTIFACT_ID)) ids.add(m[0]);
   // What the rows say, as the reviewer reads them: with a plant's overlay applied.
   const findings = storedFindings.map((f) => overlayFinding(overlay, f));
   const recs = storedRecs.map((r) => overlayRecommendation(overlay, r));
@@ -248,8 +250,11 @@ export function reviewContext(
   for (const a of knowledge.evidence) ids.add(a);
   if (knowledge.section) sections.push(knowledge.section);
   // --- end KS-2 ---
+  // What the readers hold back from this task's runs is neither offered nor in the slice (`reviewSlice`).
+  const withheld = [...ids].filter((id) => artifactWithheld(store, id, task.id));
   return {
-    evidence: [...ids],
+    evidence: [...ids].filter((id) => !withheld.includes(id)),
+    withheld,
     outputs: sections.join('\n\n'),
     ...(knowledge.results.length ? { knowledge } : {}),
     ...(outputsRead ? { outputsRead } : {}),
@@ -595,6 +600,11 @@ function currentOutputsBriefing(deps: Pick<ResearchDeps, 'store'> & Partial<Pick
     outro: [
       'Outputs you neither re-save in this revision nor cite by id in your resubmitted deliverable are marked ' +
         'superseded and are not used. Save corrected outputs anew (e.g. a corrected claim) and leave wrong ones out.',
+      'Any id written anywhere in your deliverable keeps that output, even in a note that it was replaced: do not ' +
+        'write the ids of outputs you dropped or replaced.',
+      ...(outputs.recommendations.some((r) => current.has(r.id))
+        ? ['To revise a recommendation under a new title, save it with `replaces` set to its id: it is updated and keeps that id.']
+        : []),
     ],
     budget: briefingBudget(env, roleForTask(task), task.model.provider),
     query: `current outputs: task ${task.id}`,
@@ -608,15 +618,16 @@ function currentOutputsBriefing(deps: Pick<ResearchDeps, 'store'> & Partial<Pick
  * other tasks, or prior review rounds — except, learning loop WP-C, the issues the worker pushed back
  * on with its reasons, which the reviewer must accept or reassert).
  */
-export function reviewPrompt(task: Task, evidence: string[], outputs = '', disputes = ''): string {
+export function reviewPrompt(task: Task, sections: { evidence: string[]; outputs?: string; disputes?: string; openable?: string }): string {
   return [
     taskHeader(task),
     `## Brief\n${task.brief}`,
     `## Acceptance criteria\n${bullets(task.acceptanceCriteria)}`,
     `## Deliverable\n\`\`\`json\n${JSON.stringify(task.result ?? null, null, 2)}\n\`\`\``,
-    outputs,
-    disputes, // learning loop WP-C: pushed-back issues of the previous review (spec: disputes)
-    `## Evidence artifact ids (inspect with read_artifact)\n${bullets(evidence)}`,
+    sections.outputs,
+    sections.disputes, // learning loop WP-C: pushed-back issues of the previous review (spec: disputes)
+    `## Evidence artifact ids (inspect with read_artifact)\n${bullets(sections.evidence)}`,
+    sections.openable,
     'Call `submit_review` exactly once.',
   ]
     .filter(Boolean)
@@ -731,10 +742,13 @@ export function reviewerRunInput(
   return {
     systemPrompt: system,
     promptVersion: promptVersion(system),
-    prompt: reviewPrompt(
-      overlay ? { ...task, result: overlayDeliverable(overlay, task.result) } : task, context.evidence, context.outputs,
-      [reviewerDisputeSection(store, task, round, maxReasserts(config)), earlierIssues].filter(Boolean).join('\n\n'),
-    ),
+    prompt: reviewPrompt(overlay ? { ...task, result: overlayDeliverable(overlay, task.result) } : task, {
+      evidence: context.evidence,
+      outputs: context.outputs,
+      disputes: [reviewerDisputeSection(store, task, round, maxReasserts(config)), earlierIssues].filter(Boolean).join('\n\n'),
+      // From the stored deliverable, as the slice is: a plant's overlay must not change what the prompt offers.
+      openable: openableIdsSection(deps, task, context.withheld),
+    }),
     promptReads,
   };
 }
@@ -793,6 +807,16 @@ function finish(deps: ResearchDeps, taskId: string, status: 'verified' | 'unveri
 }
 
 /**
+ * The last review round of `task`: `loop.maxRounds` of its type, or its council stage's `rounds`. A task re-run after
+ * an answered escalation gets that many rounds again, after the round it had reached (the re-run marker's
+ * `previousRound`), whoever runs it: the escalation service, the drain loop of its phase, or the recovery of a start.
+ */
+function reviewRoundLimit(store: Store, task: Pick<Task, 'id' | 'workspaceId' | 'type'>, config: BifConfig): number {
+  const budget = councilFor(config, task.type)?.rounds ?? loopSettings(task.type, config).maxRounds;
+  return (latestRerun(store, task)?.previousRound ?? 0) + budget;
+}
+
+/**
  * Runs one task through the adversarial review loop (spec §7.2):
  * worker → `submit_result`; then per round a NEW reviewer run; `score >= passThreshold` →
  * `verified`; `round == maxRounds` → `unverified` (the task's findings take the same status);
@@ -819,10 +843,10 @@ export async function runTaskWithReview(task: Task, deps: ResearchDeps): Promise
   // Review council (design 2026-11-16 §3, §4): a task type named in `council.stages` is reviewed by its
   // council, whose `rounds` replace `loop.maxRounds` and whose pass is the merge's, not a threshold.
   const council = councilFor(config, task.type);
-  const { maxRounds, passThreshold } = loopSettings(task.type, config);
-  const roundLimit = council ? council.rounds : maxRounds;
+  const { passThreshold } = loopSettings(task.type, config);
   const id = task.id;
   const current = store.tasks.get(id) ?? task;
+  const roundLimit = reviewRoundLimit(store, current, config);
   let round = Math.max(1, current.round);
   // Tasks created before migration 7 have no step: a deliverable means it awaits review.
   let step: NonNullable<Task['step']> = current.step ?? (current.result === undefined ? 'work' : 'review');
@@ -885,8 +909,9 @@ export async function runTaskWithReview(task: Task, deps: ResearchDeps): Promise
  * task's current outputs, the findings its recommendations / hypotheses cite, the facts its outputs
  * replace, confirm or retract (`ReviewFactContext.factIds`), the task's flows (current outputs) and
  * review mentions, and the evidence artifacts of all of these (`reviewContext().evidence`: also step
- * screenshots and the mentions' stored copies) with their chunks. Everything else answers "not found" and is a
- * blocked attempt (`policy_blocked`). The dispatcher enforces it (harness/tools/handlers.ts).
+ * screenshots and the mentions' stored copies) with their chunks. Then the items the submitted deliverable only cites
+ * (`citedOpenable`). Everything else answers "not found" and is a blocked attempt (`policy_blocked`). The dispatcher
+ * enforces it (harness/tools/handlers.ts); `openableIdsSection` tells the reviewer which cited ids it cannot open.
  */
 export function reviewSlice(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<ResearchDeps, 'config'>>, task: Task): ReviewSlice {
   const { store } = deps;
@@ -897,7 +922,70 @@ export function reviewSlice(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<Res
   for (const r of outputs.recommendations) if (current.has(r.id)) for (const f of r.findingIds) ids.add(f);
   for (const h of outputs.hypotheses) if (current.has(h.id)) for (const e of h.evidence) ids.add(e);
   for (const m of taskMentions(store, task)) ids.add(m.id); // flow records
-  return { ids, artifactIds: new Set(context.evidence) };
+  for (const id of ids) if (artifactWithheld(store, id, task.id)) ids.delete(id); // e.g. a hypothesis's withheld page copy
+  return citedOpenable(deps, task, { ids, artifactIds: new Set(context.evidence) });
+}
+
+/**
+ * Kinds a deliverable's citation alone may open: facts, interview symptoms, hypotheses, recommendations, competitors,
+ * personas (not a stakeholder's record: it holds the internal profile) and artifacts this task saved (never a bare
+ * upload or another task's copy). Entity cards, flows, review mentions and chunks are not: what they serve around the
+ * item (related facts, aliases, checklist answers, other captures) is not simply checked, so they stay closed.
+ */
+function citableKind(store: Store, task: Task, id: string): boolean {
+  if (['fnd_', 'sym_', 'hyp_', 'rec_', 'cmp_'].some((p) => id.startsWith(p))) return true;
+  if (id.startsWith('per_')) {
+    const persona = store.personas.get(id);
+    return persona !== undefined && !holdsInternal(persona);
+  }
+  return id.startsWith('art_') && knowledgeRepos(store).artifactCaptures.list({ artifactId: id }).some((c) => c.taskId === task.id);
+}
+
+/**
+ * `slice` with the items the deliverable cites that a reviewer may open: a citable kind (`citableKind`) whose
+ * expansion serves nothing upload-derived or held back (`citedItemOpenable`). Every one is judged against the slice it
+ * ends up in (an item admitted with another may show more of it), dropping failures until none fails.
+ */
+function citedOpenable(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<ResearchDeps, 'config'>>, task: Task, slice: ReviewSlice): ReviewSlice {
+  const { store } = deps;
+  const env = { store, config: deps.config ?? defaultConfig };
+  const caller = { workspaceId: task.workspaceId, role: 'reviewer' as const, taskId: task.id };
+  let admitted = deliverableIds(task).filter((id) => !inSlice({ store, slice }, id) && citableKind(store, task, id));
+  const widened = () => ({
+    ids: new Set([...slice.ids, ...admitted]),
+    artifactIds: new Set([...slice.artifactIds, ...admitted.filter((id) => id.startsWith('art_'))]),
+  });
+  for (;;) {
+    const candidate = widened();
+    const kept = admitted.filter((id) => citedItemOpenable(env, caller, candidate, id));
+    if (kept.length === admitted.length) return candidate;
+    admitted = kept;
+  }
+}
+
+const CITED_ID = /\b[a-z]{2,5}_[0-9A-Z]{26}\b/g;
+
+/** Ids of any kind the task's submitted deliverable names, in order of first mention. */
+function deliverableIds(task: Pick<Task, 'result'>): string[] {
+  return task.result === undefined ? [] : [...new Set(Array.from(JSON.stringify(task.result).matchAll(CITED_ID), (m) => m[0]))];
+}
+
+/**
+ * Reviewer prompt section: which ids `expand` and `read_artifact` open (the review slice), and the ids the prompt shows
+ * that they do not (outputs' evidence held back, ids the deliverable cites that a citation does not open), so the
+ * reviewer does not try them.
+ */
+function openableIdsSection(deps: Pick<ResearchDeps, 'store'> & Partial<Pick<ResearchDeps, 'config'>>, task: Task, withheld: string[]): string {
+  const slice = reviewSlice(deps, task);
+  const closed = [...new Set([...withheld, ...deliverableIds(task)])].filter((id) => !inSlice({ store: deps.store, slice }, id));
+  return [
+    '## Ids you can open',
+    '`expand` and `read_artifact` open only the ids this prompt shows: the outputs above, the evidence artifact ids ' +
+      'below and the ids the deliverable cites. Any other id answers "not found".',
+    ...(closed.length
+      ? [`Ids here you cannot open (upload-derived, private or withheld, or a kind a citation does not open): ${closed.join(', ')}. Judge what rests on them from the deliverable and the outputs above.`]
+      : []),
+  ].join('\n');
 }
 // --- end KS-4 -------------------------------------------------------------------------------------
 

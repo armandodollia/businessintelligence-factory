@@ -10,7 +10,8 @@
  *   (`duplicate-saved` comes from the knowledge signals instead);
  * - worker failures (`agent_runs.failure_reason`, `agent_run_attempts`): `failure:<class>`, leaving
  *   out infrastructure classes no prompt can fix (rate limits, interruptions, spawn errors, budgets);
- * - policy denials (`listPolicyEvents`, out-of-tree blocks left out — see KS-6): `policy:<kind>:<action>`;
+ * - policy denials (`listPolicyEvents`, out-of-tree blocks left out — see KS-6): `policy:<kind>:<action>`; a read
+ *   outside a reviewer's review slice is `knowledge:out_of_slice` instead (the slice, not the action policy, refused it);
  * - human feedback (`listFeedback`) on an agent run's output: `feedback:exclude:<type>`,
  *   `feedback:proposal_reject`, `feedback:proposal_edit`, `feedback:hypothesis_correction`,
  *   `feedback:fact_retract`; rating disagreements: `rating:<targetType>:<criterion>`;
@@ -221,8 +222,13 @@ export function collectLessonSignals(
   })) {
     if (!e.role || !inWindow(e.createdAt, window)) continue;
     const run = runOf(e.agentRunId);
+    // A read outside the task's review slice is no action the policy refuses (the same tool opens the ids of the slice).
+    const sliceBlock = e.site === KNOWLEDGE_BLOCK_SITE.out_of_slice;
     push({
-      role: e.role, category: `policy:${e.kind}:${policyActionKey(e.action, config)}`, source: 'policy', refId: e.id, createdAt: e.createdAt,
+      role: e.role, refId: e.id, createdAt: e.createdAt,
+      ...(sliceBlock
+        ? { category: 'knowledge:out_of_slice', source: 'knowledge' as const }
+        : { category: `policy:${e.kind}:${policyActionKey(e.action, config)}`, source: 'policy' as const }),
       ...(e.taskId ?? run?.taskId ? { taskId: (e.taskId ?? run?.taskId)! } : {}),
       ...(e.agentRunId ? { agentRunId: e.agentRunId } : {}),
       ...(run?.promptVersion ? { promptVersion: run.promptVersion } : {}),

@@ -21,7 +21,9 @@ import type { RetrievalRole } from '../types.js';
 import { budgetFor, cursorKey, InvalidCursorError, maxRequestTokens, READ_FLOOR_TOKENS } from './budget.js';
 import { cardPageLines, entityCard, nodeCard, nodeLineRecover, type Card } from './cards.js';
 import { runListChanges } from './changes.js';
-import { artifactNotFound, assertEntityReadable, expandNotFound, runExpand, runReadArtifact, type ArtifactBytes, type ReadArtifactMode } from './expand.js';
+import {
+  artifactNotFound, assertEntityReadable, expandNotFound, expansionServesOnlyPublic, runExpand, runReadArtifact, type ArtifactBytes, type ReadArtifactMode,
+} from './expand.js';
 import { assemblePage, type PageItem } from './paging.js';
 import {
   anyUploadDerived, BUDGET_KIND, inSlice, ReadInputError, readableById, usableOnly,
@@ -154,6 +156,39 @@ function cardOutput(
   return { data: page.data, results: page.results, pieces: page.pieces, uploadDerived: page.uploadDerived, truncated: page.truncated, query, scopeLabel };
 }
 
+/** What every read of `caller` is served under: its scope, role, slice and overlay. */
+function readEnv(deps: Pick<KnowledgeReadDeps, 'store' | 'config' | 'slice' | 'overlay' | 'now'>, caller: ReadCaller, mode: ScopeMode): ReadEnv {
+  const { store } = deps;
+  // A workspace without a row (legacy callers, tests) is a tree of one node: nothing else is reachable.
+  const home = factScope(store, caller.workspaceId);
+  // Stakeholder personas: the reading run's task, so its own withheld page copies stay readable by id.
+  const scope: KnowledgeScope = caller.taskId ? { ...home, readerTaskId: caller.taskId } : home;
+  return {
+    store, config: deps.config, role: caller.role, scope, now: deps.now ?? new Date(),
+    ...(caller.model ? { provider: caller.model.provider } : {}),
+    ...(deps.slice ? { slice: deps.slice } : {}),
+    ...(deps.overlay ? { overlay: deps.overlay } : {}), // planted-defect audits: a plant run's overlay
+    mode,
+    // Stakeholder positions: a run of a task that follows former colleagues on the web is served no internal persona text.
+    ...(readerFollows(store, caller.taskId) ? { withholdInternal: true } : {}),
+  };
+}
+
+/**
+ * Whether a reviewer or escalation run (`caller`) whose review slice is `slice` may also open `id`, which its task's
+ * deliverable cites: `expand` of it in node and in tree scope, with `id` added to the slice, serves nothing
+ * upload-derived or held back (`expansionServesOnlyPublic`).
+ */
+export function citedItemOpenable(deps: Pick<KnowledgeReadDeps, 'store' | 'config'>, caller: ReadCaller, slice: ReviewSlice, id: string): boolean {
+  const widened: ReviewSlice = {
+    ids: new Set([...slice.ids, id]),
+    artifactIds: id.startsWith('art_') ? new Set([...slice.artifactIds, id]) : slice.artifactIds,
+  };
+  // Node scope is what a reader gets by default, tree scope the most it may ask for (sibling nodes' captures, versions
+  // and evidence): the item must open, and serve nothing excluded, in both.
+  return (['node', 'tree'] as const).every((mode) => expansionServesOnlyPublic(readEnv({ ...deps, slice: widened }, caller, mode), id));
+}
+
 /** Runs one knowledge read for `caller` (see module doc). Never throws for caller errors. */
 export function knowledgeRead(deps: KnowledgeReadDeps, caller: ReadCaller, tool: KnowledgeReadTool, input: KnowledgeReadInput): KnowledgeReadResult {
   const started = performance.now();
@@ -165,19 +200,8 @@ export function knowledgeRead(deps: KnowledgeReadDeps, caller: ReadCaller, tool:
       ...(caller.taskId !== undefined ? { taskId: caller.taskId } : {}),
     });
   };
-  // A workspace without a row (legacy callers, tests) is a tree of one node: nothing else is reachable.
-  const home = factScope(store, caller.workspaceId);
-  // Stakeholder personas: the reading run's task, so its own withheld page copies stay readable by id.
-  const scope: KnowledgeScope = caller.taskId ? { ...home, readerTaskId: caller.taskId } : home;
-  const env: ReadEnv = {
-    store, config: deps.config, role: caller.role, scope, now: deps.now ?? new Date(),
-    ...(caller.model ? { provider: caller.model.provider } : {}),
-    ...(deps.slice ? { slice: deps.slice } : {}),
-    ...(deps.overlay ? { overlay: deps.overlay } : {}), // planted-defect audits: a plant run's overlay
-    mode: input.scope ?? 'node',
-    // Stakeholder positions: a run of a task that follows former colleagues on the web is served no internal persona text.
-    ...(readerFollows(store, caller.taskId) ? { withholdInternal: true } : {}),
-  };
+  const env = readEnv(deps, caller, input.scope ?? 'node');
+  const { scope } = env;
   const floor = (t: string) => READ_FLOOR_TOKENS[t as KnowledgeReadTool] ?? MIN_RESPONSE_TOKENS;
   const budget = Math.max(floor(tool), budgetFor(deps.config, caller.role, caller.model?.provider, BUDGET_KIND[tool]!, input.max_tokens));
   // A cursor is bound to its request: tool, caller node and role, and every input except paging.
