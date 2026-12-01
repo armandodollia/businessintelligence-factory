@@ -44,6 +44,17 @@ export type SpawnSpec = {
    * the shared browser refuses it). Each adapter uses its CLI's own setting; omitted, every tool is offered.
    */
   withheldTools?: Record<string, string[]>;
+  /**
+   * Social run (`browser.social`): the run reads through the owner's own session (the `social` server). The adapter
+   * takes every way around that server away: no shell, no file writes, no sub-agents. Only an adapter with
+   * `ownerSession: true` is given such a run.
+   */
+  ownerSession?: true;
+  /**
+   * The social sites while social browsing is on, for every run: an adapter that can deny its CLI's own web fetch per
+   * host does so for them (and their subdomains), so no run reaches them around the owner's Chrome or the research browser.
+   */
+  socialSites?: string[];
   cwd: string;
   /**
    * The CLI session id of this attempt (`cliSessionId`, a UUID). A CLI that names what it leaves outside the
@@ -80,6 +91,8 @@ export interface CliAdapter {
   id: ProviderId;
   /** Whether `buildCommand` enforces `SpawnSpec.offline`; when false, offline runs are refused. */
   readonly offline: boolean;
+  /** Whether `buildCommand` enforces `SpawnSpec.ownerSession`; when false, social runs start without the owner's Chrome. */
+  readonly ownerSession: boolean;
   buildCommand(spec: SpawnSpec): BuiltCommand;
   /** Parses one stdout line. Unknown or malformed lines yield `[]`. */
   parseLine(line: string): RunEvent[];

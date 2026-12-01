@@ -53,7 +53,7 @@ export function lessonsSetup(opened: Store[], configure?: (c: BifConfig) => void
       needsBrowser: false, acceptanceCriteria: ['c'], status: opts.status ?? 'verified', round: 1, createdAt: at(),
     });
     const scope = calibrationScope(store, dir, ws);
-    const pv = recordPromptVersion(store, role, workerSystemPrompt(config, role, false, type, scope));
+    const pv = recordPromptVersion(store, role, workerSystemPrompt(config, role, { needsBrowser: false }, type, scope));
     const worker = run(ws, { role, taskId: t.id, promptVersion: pv, taskType: type });
     const rpv = recordPromptVersion(store, 'reviewer', reviewerSystemPrompt(config, scope));
     const reviewer = run(ws, { role: 'reviewer', taskId: t.id, promptVersion: rpv, taskType: type });

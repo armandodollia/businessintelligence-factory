@@ -58,7 +58,8 @@
       "path": "/mcp"
     },
     "mcpServers": {},
-    "profileDir": "data/browser-profile"
+    "profileDir": "data/browser-profile",
+    "social": { "enabled": false }
   },
   "identity": { "emailProvider": "mailtm" },
   "actionPolicy": {

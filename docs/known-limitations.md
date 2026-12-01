@@ -28,7 +28,45 @@
   `~/.agents/skills`, and the skills in any `.claude` or `.agents` folder between a run's folder and
   the root of a repository that contains the data folder (from its code; not checked with a live
   run).
-- **Config changes** to worker and browser limits and the port need a restart. (`BIF_DATA_DIR` and
+- **Social browsing reads through your own accounts.** A site's terms may forbid automated access even
+  when you are logged in as yourself; pacing lowers the chance of a bot check but does not remove it (see
+  [setup.md](setup.md#the-risk-you-take)).
+- **Social browsing reads less than you would.** No click reaches the page, so "See more", "Show
+  replies" and other buttons that unfold text are never pressed: collapsed text stays unread, and the
+  agent records it as a gap. A page whose content needs a click to load is not covered.
+- **What a social page shows still reaches the model provider.** The proxy drops the page's banner,
+  navigation and side areas (your name, notifications, groups) from snapshots, but the content of the
+  page itself, which can name you (your own posts, replies to you), goes to the run's provider.
+- **The proxy finds your own areas by their accessibility roles.** A site that puts your name or
+  notifications outside a banner, navigation or side landmark shows them in snapshots.
+- **A social page is read only as an accessibility snapshot.** Images, text a site keeps out of its
+  accessibility tree, embedded frames (a video or a post embedded from elsewhere) and text that runs over
+  several lines of a snapshot node are not read. One call returns at most 20,000 characters; a part read
+  by a ref after the page was reloaded or moved is refused, and needs a new full snapshot.
+- **A social run that never wrote its clean end stays private.** A run that was cut off (a crash, a kill,
+  a CLI that closed the proxy by force) keeps the owner-session flag set, even when it served nothing.
+- **Popups are not watched.** A page cannot open a new tab without a click in Chrome's default
+  settings, and no click is sent; a tab a page opens anyway is not listed or read by the agent.
+- **The research browser's block of the social sites is Playwright's** (`--blocked-origins`), which it
+  documents as no security boundary: it does not follow redirects.
+- **Claude's web fetch is denied for the social sites by rule** (`WebFetch(domain:…)`, with
+  `--dangerously-skip-permissions`); that the rule holds in that mode is not checked with a live run.
+  Social runs do not depend on it: they get no sub-agents, the only way Claude Code 2.1.332 offers web
+  fetch. Codex and OpenCode runs that are not social can still fetch a social site with their own web
+  tools; only the prompt keeps them off.
+- **Browser MCP is open to any program that runs as you (accepted for now).** Once the extension is
+  paired, its daemon takes commands from any local program that reads its token in `~/.browsermcp`. A
+  social run cannot reach it around the proxy (only ToolSearch among the built-in tools, no research browser), but any other
+  run with a shell (every Codex run, Claude runs that are not social) could start Browser MCP itself and
+  use your Chrome as you; only its prompt keeps it off. This was accepted for this version because social
+  browsing is off by default and shell runs already act as you; the follow-up is to sandbox those shells
+  (no access to `~/.browsermcp` or to the daemon's port). See [setup.md](setup.md#the-risk-you-take).
+- **The redirector and account-page lists are lists.** A redirector or a page that changes your account
+  by being opened that is not on them (`REDIRECTORS`, `STATE_CHANGING_SEGMENTS` in `proxy.mjs`) is opened;
+  where it lands is still checked, and off the social sites it is left at once.
+- **Social browsing needs `npx`** to start the pinned Browser MCP server. The packaged desktop app does not
+  ship it, and it is not checked on Windows.
+- **Config changes** to worker and browser limits (`browser.social` too) and the port need a restart. (`BIF_DATA_DIR` and
   `PORT` overrides are runtime-only and are not written into `bif.config.json` when you save
   settings.)
 - **Rate-limit back-off holds the worker slot** while waiting (up to 15 minutes per wait; base 30

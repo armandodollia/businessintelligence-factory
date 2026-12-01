@@ -13,7 +13,7 @@ Three blocks are documented with their subsystem, because their keys only make s
 
 | Block | Where it is documented |
 |---|---|
-| `browser` | [setup.md, Research browser profile](setup.md#research-browser-profile) |
+| `browser` | [setup.md, Research browser profile](setup.md#research-browser-profile); `browser.social` below |
 | `council` | [council.md, Configuration](council.md#configuration) |
 | `personaPanel` | [persona-panel.md, Configuration](persona-panel.md#configuration) |
 
@@ -103,6 +103,20 @@ in the example file. See [research-pipeline.md](research-pipeline.md#action-poli
 | `dataDir` | where all data lives (see [data-storage.md](data-storage.md)) | `data` |
 
 ## Optional blocks
+
+### `browser.social`
+
+Social and community sites read through your own Chrome, logged in as you (see
+[setup.md, Social browsing](setup.md#social-browsing-your-own-chrome)). Every key is optional.
+
+| Key | Meaning | Default |
+|---|---|---|
+| `enabled` | tasks may read social sites through your Chrome (`needs_social`) | `false` |
+| `sites` | host suffixes that count as social sites; each covers its subdomains (`reddit.com` covers `old.reddit.com`). Lowercase hosts, no scheme or path. Replaces the default list | facebook.com, reddit.com, discord.com, instagram.com, x.com, twitter.com, threads.net, tiktok.com, linkedin.com, youtube.com, flickr.com, mu-43.com, l-mount-forum.com |
+| `minActionDelayMs` | least pause before each browser command | 4000 |
+| `maxActionDelayMs` | longest pause before each browser command; at least `minActionDelayMs`, at most 60000 | 12000 |
+| `maxPagesPerMinute` | pages one social run may open in any minute | 3 |
+| `maxRuns` | social runs at once (there is one Chrome) | 1 |
 
 ### `user`
 

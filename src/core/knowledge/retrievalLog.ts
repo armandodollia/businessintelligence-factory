@@ -108,12 +108,19 @@ export function recordRetrieval(
 /**
  * True when the agent run was shown upload-derived text: a logged read flagged at the time, or a
  * read whose returned items are upload-derived NOW (an artifact classified as an upload after the
- * read — the stored flag on the append-only row cannot change, so result ids are re-resolved).
+ * read — the stored flag on the append-only row cannot change, so result ids are re-resolved); or when it read
+ * social sites through the owner's own session (`agent_runs.owner_session`, social browsing): what it saw there is
+ * the owner's private material, as upload text is.
  * `walk`: the provenance walk this is part of (`itemIsUploadDerived` asks this of the writer of a flow step's expected
  * text, which may have read that flow, or an entity naming it), so a cycle back ends (council round 12, correctness/F25).
  */
 export function runIsUploadExposed(store: Store, agentRunId: string, walk: ProvenanceWalk = newProvenanceWalk()): boolean {
-  return walkNode(walk, `run:${agentRunId}`, () => runReadUploadText(store, agentRunId, walk));
+  return walkNode(walk, `run:${agentRunId}`, () => runUsedOwnerSession(store, agentRunId) || runReadUploadText(store, agentRunId, walk));
+}
+
+function runUsedOwnerSession(store: Store, agentRunId: string): boolean {
+  const row = store.db.prepare('SELECT owner_session AS o FROM agent_runs WHERE id = ?').get(agentRunId) as { o: number | null } | undefined;
+  return row?.o === 1;
 }
 
 function runReadUploadText(store: Store, agentRunId: string, walk: ProvenanceWalk): boolean {

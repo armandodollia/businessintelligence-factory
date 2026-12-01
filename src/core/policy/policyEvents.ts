@@ -9,13 +9,14 @@ import type { Role } from '../types.js';
 import { rootOf } from '../workspace/tree.js';
 
 /**
- * Action-policy history (WP-D, migration 17): every approval requested / granted / denied and every
- * blocked attempt (a tool call rejected by role scope, or an approval request for a `never` action),
- * append-only in `policy_events`. Each row carries the business-tree root it happened in, so reads
+ * Action-policy history (WP-D, migration 17): every approval requested / granted / denied, every
+ * blocked attempt (a tool call rejected by role scope, an approval request for a `never` action, or a
+ * command the social proxy refused), every command the social proxy let through (`allowed`) and every wait
+ * for its page budget (`paused`), append-only in `policy_events`. Each row carries the business-tree root it happened in, so reads
  * (prompt context, lessons) never cross trees.
  */
 
-export const POLICY_EVENT_KINDS = ['approval_requested', 'approval_granted', 'approval_denied', 'blocked'] as const;
+export const POLICY_EVENT_KINDS = ['approval_requested', 'approval_granted', 'approval_denied', 'blocked', 'allowed', 'paused'] as const;
 export type PolicyEventKind = (typeof POLICY_EVENT_KINDS)[number];
 /** Kinds that count as a denial for the requesting role (prompt context, lessons). */
 export const DENIAL_KINDS: readonly PolicyEventKind[] = ['approval_denied', 'blocked'];

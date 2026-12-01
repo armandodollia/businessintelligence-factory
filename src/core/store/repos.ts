@@ -254,7 +254,7 @@ export const specs = {
     key: 'id',
     fields: {
       id: 'text', workspaceId: 'text', runId: 'text', phase: 'text', type: 'text', brief: 'text',
-      subject: 'text', model: 'json', needsBrowser: 'bool', acceptanceCriteria: 'json', status: 'text',
+      subject: 'text', model: 'json', needsBrowser: 'bool', needsSocial: 'bool', acceptanceCriteria: 'json', status: 'text',
       round: 'int', result: 'json', createdAt: 'text', step: 'text', submittedRound: 'int', reviewIssues: 'json',
       failureReason: 'text',
     },

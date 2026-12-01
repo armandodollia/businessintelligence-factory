@@ -153,11 +153,11 @@ describe('weekly retro', () => {
     const retro = (await runRetro(h.deps, t.a.id, { now: nowAfter(t) }))!;
     const [edit, cal] = lessonRepos(t.store).proposals.list({ retroId: retro.id });
     const scope = calibrationScope(t.store, t.dir, t.a.id);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'news_scan', scope)).not.toContain('Date every market figure');
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan', scope)).not.toContain('Date every market figure');
     expect(calibrationAppendix('reviewer', scope)).toBe('');
 
     const r1 = acceptLessonProposalAsUser({ store: t.store, config: t.config }, t.a.id, edit!.id);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'news_scan', scope)).toContain(`[${r1.rule!.marker}.v1] Date every market figure you report.`);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan', scope)).toContain(`[${r1.rule!.marker}.v1] Date every market figure you report.`);
     expect(r1.rule).toMatchObject({ source: 'retro', category: `retro:${edit!.id}`, actor: 'carol' });
 
     const r2 = acceptLessonProposalAsUser({ store: t.store, config: t.config }, t.a.id, cal!.id);

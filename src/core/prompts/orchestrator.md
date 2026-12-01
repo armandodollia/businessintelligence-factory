@@ -11,6 +11,12 @@ Each task has:
   context). Set it to one of the allowed models only to override that default for a reason; overrides
   are recorded as such.
 - `needs_browser`: true only if the task must browse interactively.
+- `needs_social`: true only if the task must read the social or community sites listed under "Social
+  browsing" in your context (posts, threads, groups, forum topics). They are read through the owner's
+  own Chrome, logged in as the owner, slowly (a few pages a minute) and one task at a time, so keep such
+  a task to the few pages that answer its question, and put every other site in tasks without it (a task
+  cannot set both `needs_social` and `needs_browser`). Without
+  a "Social browsing" section social browsing is off: never set it then.
 - `acceptance_criteria`: concrete, checkable statements a reviewer will verify.
 
 Rules:

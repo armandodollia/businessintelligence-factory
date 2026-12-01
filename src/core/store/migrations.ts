@@ -2081,4 +2081,12 @@ export const MIGRATIONS: readonly string[] = [
     INSERT INTO chunk_versions (artifact_id, version) VALUES (new.artifact_id, 1) ON CONFLICT(artifact_id) DO UPDATE SET version = version + 1;
   END;
   `,
+  // 53: social browsing (`browser.social`). `tasks.needs_social` (1, else NULL): the task reads social sites through the
+  // owner's own Chrome. `agent_runs.owner_session` (1 or 0, NULL for runs that never had it): the run used the owner's
+  // session (`markOwnerSession`, settled from the social proxy's log when the run ends). A run that did is upload-exposed
+  // (`runIsUploadExposed`, the one exposure predicate), so what it judged and its task's outputs stay out of the export.
+  `
+  ALTER TABLE tasks ADD COLUMN needs_social INTEGER;
+  ALTER TABLE agent_runs ADD COLUMN owner_session INTEGER;
+  `,
 ];

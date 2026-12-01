@@ -42,6 +42,10 @@ export type ResourcePaths = {
   webDist: string;
   /** The `package.json` that holds the app version. */
   packageJson: string;
+  /** The social-browsing skill, compiled into the prompt of social runs (`.claude/skills/social-browsing/SKILL.md`). */
+  socialSkill: string;
+  /** The social pacing proxy that social runs start as their `social` MCP server (`harness/social/proxy.mjs`). */
+  socialProxy: string;
   /**
    * Where the research browser's command line is when it is shipped (`@playwright/mcp`). Absent in a
    * checkout, which starts the browser as it always did. The file may not exist: the caller checks.
@@ -93,6 +97,8 @@ export function runtimePaths(opts: RuntimePathsOptions = {}): RuntimePaths {
         pricingPath: join(shippedRoot, 'pricing.json'),
         webDist: join(shippedRoot, 'web'),
         packageJson: join(shippedRoot, 'package.json'),
+        socialSkill: join(shippedRoot, 'social-browsing.md'),
+        socialProxy: join(shippedRoot, 'social-proxy.mjs'),
         shippedBrowserCli: join(shippedRoot, 'node_modules', '@playwright', 'mcp', 'cli.js'),
       }
     : {
@@ -101,6 +107,8 @@ export function runtimePaths(opts: RuntimePathsOptions = {}): RuntimePaths {
         pricingPath: join(core, 'harness', 'pricing.json'),
         webDist: join(repo, 'web', 'dist'),
         packageJson: join(repo, 'package.json'),
+        socialSkill: join(repo, '.claude', 'skills', 'social-browsing', 'SKILL.md'),
+        socialProxy: join(core, 'harness', 'social', 'proxy.mjs'),
       };
 
   const app = env[APP_DIR_ENV];

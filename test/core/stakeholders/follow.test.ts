@@ -215,7 +215,7 @@ describe('the follow section of the competitor_stakeholders work prompt', () => 
 
   it('the worker prompt of the task type explains the follow save; the tool schema carries follow and now_at', () => {
     const t = followSetup(opened);
-    const system = workerSystemPrompt(t.config, 'worker', true, 'competitor_stakeholders');
+    const system = workerSystemPrompt(t.config, 'worker', { needsBrowser: true }, 'competitor_stakeholders');
     expect(system).toContain('## Former colleagues to follow');
     expect(system).toContain('`follow`');
     expect(system).toContain('`now_at`');

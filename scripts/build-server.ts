@@ -10,7 +10,8 @@
  *   JavaScript file. No `tsx` and no `node_modules` of the checkout are needed to run it:
  *   `node dist/server/main.js`, from any working directory.
  * - the resources the server reads, which it finds next to itself (`runtimePaths`): `prompts/*.md`
- *   and `pricing.json` copied byte for byte, `web/` (the built web app) and `package.json` (name,
+ *   and `pricing.json` copied byte for byte, the social-browsing skill and the social pacing proxy
+ *   (`social-browsing.md`, `social-proxy.mjs`), `web/` (the built web app) and `package.json` (name,
  *   version, `"type": "module"`).
  * - `node_modules/`: the pinned research browser (`@playwright/mcp`) with the packages it needs, so
  *   the packaged app starts it with its own Node runtime instead of `npx`.
@@ -98,6 +99,8 @@ export async function buildServer(opts: BuildServerOptions = {}): Promise<BuiltS
   mkdirSync(join(outDir, 'prompts'));
   for (const f of prompts) cpSync(join(promptsFrom, f), join(outDir, 'prompts', f));
   cpSync(join(ROOT, 'src', 'core', 'harness', 'pricing.json'), join(outDir, 'pricing.json'));
+  cpSync(join(ROOT, '.claude', 'skills', 'social-browsing', 'SKILL.md'), join(outDir, 'social-browsing.md'));
+  cpSync(join(ROOT, 'src', 'core', 'harness', 'social', 'proxy.mjs'), join(outDir, 'social-proxy.mjs'));
   cpSync(webDist, join(outDir, 'web'), { recursive: true });
   writeFileSync(join(outDir, 'package.json'), `${JSON.stringify({ name: pkg.name, version, private: true, type: 'module' }, null, 2)}\n`);
 

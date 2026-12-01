@@ -42,7 +42,7 @@ describe('lessons API (WP-E)', () => {
     expect(acc.status).toBe(200);
     expect(acc.body.rule.actor).toBe('dana');
     expect(listFeedback(t.store, { kind: 'lesson_accept' })[0]).toMatchObject({ actor: 'dana', reason: 'yes' });
-    expect(workerSystemPrompt(t.config, 'worker', false, 'news_scan', calibrationScope(t.store, t.dir, t.a.id))).toContain(acc.body.rule.marker);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan', calibrationScope(t.store, t.dir, t.a.id))).toContain(acc.body.rule.marker);
 
     const after = await t.call('GET', `/api/workspaces/${t.a.id}/lessons`);
     expect(after.body.rules).toHaveLength(1);

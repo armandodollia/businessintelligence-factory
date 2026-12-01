@@ -138,6 +138,123 @@ profile, never your everyday one**. Before using this backend:
 
 `limits.maxBrowserRuns` (default 2) caps concurrent browser-using runs.
 
+## Social browsing (your own Chrome)
+
+Social and community sites (Facebook, Reddit, Discord, Instagram, X, Threads, TikTok, LinkedIn,
+YouTube, Flickr, camera forums) are better read logged in as you: groups and member-only forum areas
+show more, and your own browsing history and profile make bot checks less likely. With
+`browser.social.enabled`, tasks that need those sites read them through **your own Chrome**, through
+the Browser MCP extension, slowly and read only. Every other site stays on the research browser.
+Off by default; the keys are in [configuration.md](configuration.md#browsersocial).
+
+### Turning it on
+
+1. Install the [Browser MCP extension](https://chromewebstore.google.com/detail/bjfgambnhccakkhmkepdoekmckoijdlc)
+   in the Chrome you are logged in with, and pin it.
+2. Make sure `npx` works in the terminal BIF starts from. BIF starts the pinned Browser MCP server
+   (`npx -y @browsermcp/mcp@2.5.0`) itself; you do not add it to any app.
+3. Set `"browser": { "social": { "enabled": true } }` and restart.
+4. At start-up BIF checks that the extension is connected and prints a warning if it is not. The first
+   time, the warning (or a task's record) says to click **Allow** in the extension's popup: check that
+   the popup's six-digit code matches the one in the message, click **Allow**, and restart BIF (or
+   just wait for the next social task).
+
+### How a social run works
+
+- The orchestrator marks a task `needs_social` when it must read one of the `browser.social.sites`.
+  Social tasks run on Claude: one proposed on Codex or OpenCode is moved to a Claude model (the move is
+  recorded), and refused when Claude is off. Only Claude runs can be locked down as below.
+- The worker run gets one more MCP server, `social`: BIF's proxy (`src/core/harness/social/proxy.mjs`),
+  which starts the Browser MCP server and stands between it and the agent. Nothing else of the run can
+  reach your Chrome or your files: a social run is offered one built-in tool, ToolSearch (no shell, file
+  reads or writes, or sub-agents), and no research browser (a task cannot need both; the orchestrator splits the
+  other sites into another task), every run is denied
+  Claude Code's own web fetch for the social sites while social browsing is on, and Claude runs always
+  get `--no-chrome` (Claude Code's own Chrome extension).
+- The proxy keeps your accounts read only by construction. The agent writes commands in the proxy's
+  own small grammar (listed in the tool's description); the proxy checks each line and builds the line
+  Browser MCP gets from the checked parts alone, in plain words the daemon's parser cannot read any
+  other way:
+  - **no input reaches the page:** no click, key press, typing, hover or drag is ever sent, and nothing
+    that fills forms, uploads, downloads, answers dialogs, runs code or reads network traffic. A link is
+    followed with `open <ref>`: the proxy looks the ref up in the last snapshot it served and opens that
+    link's address with `goto`. Scrolling uses Browser MCP's `scroll`, which moves the page without input
+    events. Buttons such as "See more" or "Show replies" cannot be pressed;
+  - **only the social sites:** an address is checked before it is opened (http or https, no user name
+    or password in it, a host on the list, not an outbound-link redirector such as `l.facebook.com` or
+    `out.reddit.com`, and not a page that changes your account just by being opened: log in or out,
+    share, authorize an app, subscribe, settings; both lists are in `proxy.mjs`). Where the page really
+    is is asked before and after every command, an erroring one included; a page off the list is left at
+    once (back, or the tab is closed) and nothing of it is returned. The proxy opens a tab of its own
+    and names it in every line it sends, so a tab you share into Browser MCP (which Browser MCP makes
+    current) is never read or acted on, and a ref is used only on the document it was read from: a part
+    read by a ref (`snapshot <ref>`) is returned only while that ref still names the node it named when
+    it was served, and never when the page moved during the read;
+  - **your own areas stay out:** the banner, navigation and side areas of a page (your name, avatar,
+    notifications, groups, people you may know) and every embedded frame are dropped from every snapshot,
+    and their refs cannot be used. A snapshot's node lines are the only thing read from a page (no page
+    text, HTML, screenshot, console note or other output of Browser MCP),
+    and a browser error reaches the agent as a fixed status ("needs pairing approval", …), never in the
+    browser's words;
+  - **a human pace:** a random pause of `minActionDelayMs` to `maxActionDelayMs` (4 to 12 s by default)
+    before every line, one line at a time, at most 10 lines and 20,000 characters returned per call; at most `maxPagesPerMinute` (3)
+    page changes in any minute, waited for rather than refused (counted across a run's retries);
+  - **a log:** every command it judged becomes a policy event of the run (`allowed`, `blocked`, or
+    `paused` for a wait for the page budget; the host only, never the page address) when the run ends,
+    or at the next start after a crash. An entry holds a fixed reason code, the host and a known command
+    name (`unknown` for anything else), never the page's address or what the agent wrote. The `allowed` entry is written before anything of the page is returned, and nothing is
+    returned when it cannot be written;
+  - **no hang:** every browser command is answered within 60 s (as an error when the browser does not
+    answer), and the run's idle watchdog is kept quiet only while a call is making progress.
+- The agent is told the rules of the social-browsing skill (`.claude/skills/social-browsing/SKILL.md`,
+  compiled into its system prompt): read only whatever the action policy allows elsewhere, never copy
+  your profile details, record what it could not see as a gap for you.
+- A run that read through your session is private: what it judged, its task's outputs and what cites
+  them, the pages it captured and the captions it wrote stay out of the default export and the feedback
+  bundle, the review of its task included (see
+  [privacy-and-export.md](privacy-and-export.md#export-and-uploads)). A run that started without your
+  Chrome is not; one that did stays private unless its proxy recorded, at a clean exit of every attempt,
+  that it served no page and no read. (Claude Code stops its MCP servers with SIGINT at its exit; the
+  proxy writes that record then when no call is in flight.)
+- What the pages show still goes to the model provider of the run, like any page an agent reads.
+- While social browsing is on, the research browser refuses the social sites (`--blocked-origins` on
+  Playwright MCP, each site and its subdomains), so no agent reaches them logged in as a throwaway
+  account. With the `t3` backend or a research browser that is not Playwright MCP this cannot be
+  enforced, and the server warns at start-up.
+
+### One Chrome
+
+The Browser MCP daemon can serve several clients, but social runs read through one Chrome at the pace
+of one reader, so they take a slot of their own, `browser.social.maxRuns` (default 1): a second social
+run waits for it without holding a worker or browser slot. Keep that Chrome open while research runs.
+The agent works in a background tab of its own and closes it; it never lists, reads or touches your
+other tabs. If you run Browser MCP in your own apps too and their daemon is older than BIF's pinned
+2.5.0, BIF does not start its own (that would replace yours and cut your sessions off): update it.
+
+### When the extension is not connected
+
+Once a social run holds its slots, right before it starts, BIF checks the extension again (it runs
+`browser list`, which reads no page). If it is not connected, the run starts without the `social`
+server, is told so, finishes the rest of its task and records the social part as not covered. The
+task's `social_unavailable` record and the agent's prompt give a fixed status only ("owner's Chrome
+not connected", "needs pairing approval", …); the server's own words, with the pairing code to check,
+are in the server log and the start-up warning. A social site is never read with the research browser
+instead.
+
+### The risk you take
+
+**Before you turn it on:** once the extension is paired, Browser MCP takes commands from any program
+running as you that reads its token in `~/.browsermcp`. Social runs cannot reach it except through the
+proxy, but other agent runs that have a shell (every Codex run, Claude runs that are not social) could
+start Browser MCP themselves and use your Chrome, logged in as you; only their prompts keep them off.
+BIF does not close that in this version (a sandbox for those shells is a planned follow-up). If that is
+not acceptable, keep social browsing off, or pause the extension (or close that Chrome) while BIF runs.
+
+Reading a site through your own account at a human pace lowers the chance of a bot check; it does
+not make automated access allowed. Many sites' terms forbid automated access even when you are
+logged in as yourself, and a site that notices may restrict or close your account. Turn social
+browsing on only for sites where you accept that risk, and narrow `browser.social.sites` to them.
+
 ## Agent CLI isolation
 
 Each CLI is started so that it sees only BIF's tools, as far as the CLI allows.

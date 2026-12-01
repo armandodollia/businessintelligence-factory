@@ -14,7 +14,7 @@ Under `dataDir` (default `./data`, gitignored):
 | `data/bif.db` | SQLite, one database for every business: workspaces, interview, runs, decisions, outputs, the learning-loop tables and the knowledge store (tables by area: design spec §5.1) |
 | `data/<workspaceId>/artifacts/` | screenshots, page snapshots, documents and uploads (content-addressed by sha256) |
 | `data/<workspaceId>/personas/<persona>.md` | compiled persona prompt (latest version; `<persona>.v<N>.md` keeps each version) |
-| `data/<workspaceId>/runs/<agentRunId>/` | per-run working directory (`cwd/`), event log (`events.jsonl`) and the full prompt (`prompt.md`; `prompt.attemptN.md` per rate-limit retry) |
+| `data/<workspaceId>/runs/<agentRunId>/` | per-run working directory (`cwd/`), event log (`events.jsonl`) and the full prompt (`prompt.md`; `prompt.attemptN.md` per rate-limit retry); a social run also has its proxy's config (`social-proxy.json`), its log of judged commands (`social-actions.jsonl`, hosts only; `social-actions.recorded.jsonl` once recorded as policy events) and a heartbeat file (`social-heartbeat`) |
 | `data/<rootWorkspaceId>/calibration/<role>.md` | current approved prompt calibration of one business tree (every earlier version is kept in the database, `calibration_versions`) |
 | `data/browser-profile/` | the research browser profile (`browser.profileDir`) |
 | `data/browser/shared-server.log` | log of the shared browser server |
@@ -38,6 +38,7 @@ replaced by `-`; `~/.claude` is `CLAUDE_CONFIG_DIR` when set; `/tmp` is `CLAUDE_
 | an empty `memory/` folder | `~/.claude/projects/<run folder>/` | after every run | removed |
 | an empty folder | `~/.claude/session-env/<session id>/` | after every run | removed |
 | the output of a shell command | `/tmp/claude-<uid>/<run folder>/<session id>/tasks/` | while the command runs; after a forced kill | removed |
+| the logs of the run's MCP servers (the social proxy's included) | `~/Library/Caches/claude-cli-nodejs/<run folder>/mcp-logs-<server>/` on macOS (`~/.cache/…` on Linux, `%LOCALAPPDATA%\claude-cli-nodejs\Cache\…` on Windows) | after every run (seen with 2.1.332) | removed |
 | file history (edit backups), todo lists, prompt history (`history.jsonl`), debug logs, an entry in `~/.claude.json` | – | not written by these runs | – |
 | the live-session entry: session id, working directory and process id (no prompt, no result) | `~/.claude/sessions/<pid>.json` and a `.key` file beside it | while the run lasts; after a forced kill | not removed by BIF (the key file's name is not derived from the run); Claude Code removed the stale entry at its next start |
 | a snapshot of your shell's functions, aliases and `PATH` (nothing of the run) | `~/.claude/shell-snapshots/snapshot-<shell>-<time>-<random>.sh` | while the run lasts; after a forced kill | not removed: its name is not derived from the run |

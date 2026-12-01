@@ -14,6 +14,7 @@
  *   `failed`, or a verified task that did none of that: the item is untouched and the flag is `open`
  *   again, linking the task.
  */
+import { socialModel } from '../harness/social/model.js';
 import type { BifConfig, TaskType } from '../config/schema.js';
 import { flowRepos } from '../flows/repos.js';
 import { flowSavesInEffect, taskDecisionsInEffect } from '../research/decisionsInEffect.js';
@@ -145,7 +146,7 @@ export function resynthesisTask(store: Store, config: BifConfig, item: { type: F
     phase,
     type,
     brief,
-    model: defaultTaskModel(config, type),
+    model: origin?.needsSocial ? (socialModel(config, defaultTaskModel(config, type)) ?? defaultTaskModel(config, type)) : defaultTaskModel(config, type),
     needsBrowser: type === 'flow_walkthrough' || origin?.needsBrowser === true,
     acceptanceCriteria,
     status: 'queued',
@@ -153,6 +154,7 @@ export function resynthesisTask(store: Store, config: BifConfig, item: { type: F
     createdAt: new Date().toISOString(),
   };
   if (origin?.subject !== undefined) task.subject = origin.subject;
+  if (origin?.needsSocial) task.needsSocial = true;
   return task;
 }
 

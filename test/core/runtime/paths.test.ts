@@ -23,6 +23,8 @@ describe('runtimePaths in a checkout (no environment set)', () => {
       pricingPath: join(ROOT, 'src', 'core', 'harness', 'pricing.json'),
       webDist: join(ROOT, 'web', 'dist'),
       packageJson: join(ROOT, 'package.json'),
+      socialSkill: join(ROOT, '.claude', 'skills', 'social-browsing', 'SKILL.md'),
+      socialProxy: join(ROOT, 'src', 'core', 'harness', 'social', 'proxy.mjs'),
     });
     expect(p.configPath).toBe(join(ROOT, 'bif.config.json'));
     // The configuration's own `dataDir` applies (default `data`, relative to the working directory).
@@ -67,6 +69,8 @@ describe('runtimePaths with shipped resources', () => {
       pricingPath: join(res, 'pricing.json'),
       webDist: join(res, 'web'),
       packageJson: join(res, 'package.json'),
+      socialSkill: join(res, 'social-browsing.md'),
+      socialProxy: join(res, 'social-proxy.mjs'),
       shippedBrowserCli: join(res, 'node_modules', '@playwright', 'mcp', 'cli.js'),
     });
     // Resources alone do not move the data: that is the application folder's job.

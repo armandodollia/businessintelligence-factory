@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig, reviewerFor } from '../../src/core/config/load.js';
 import { defaultConfig } from '../../src/core/config/schema.js';
+import { socialSettings } from '../../src/core/harness/social/settings.js';
 
 function writeConfig(content: unknown): string {
   const dir = mkdtempSync(join(tmpdir(), 'bif-config-'));
@@ -48,6 +49,32 @@ describe('config', () => {
     expect(cfg.loop.passThreshold).toBe(8);
     expect(cfg.server.port).toBe(9000);
     expect(cfg.providers.claude.command).toBe(defaultConfig.providers.claude.command);
+  });
+
+  it('browser.social: off by default with the default sites and pacing; the example file keeps it off', () => {
+    expect(socialSettings(loadConfig())).toEqual({
+      enabled: false,
+      sites: ['facebook.com', 'reddit.com', 'discord.com', 'instagram.com', 'x.com', 'twitter.com', 'threads.net', 'tiktok.com', 'linkedin.com', 'youtube.com', 'flickr.com', 'mu-43.com', 'l-mount-forum.com'],
+      minActionDelayMs: 4000, maxActionDelayMs: 12000, maxPagesPerMinute: 3, maxRuns: 1,
+    });
+    expect(socialSettings(loadConfig(join(import.meta.dirname, '../../bif.config.example.json'))).enabled).toBe(false);
+    expect(socialSettings(loadConfig(writeConfig({ browser: { social: { enabled: true, sites: ['reddit.com'], maxRuns: 2 } } })))).toMatchObject({
+      enabled: true, sites: ['reddit.com'], maxRuns: 2, maxPagesPerMinute: 3,
+    });
+  });
+
+  it.each([
+    [{ sites: ['https://reddit.com'] }, 'browser.social.sites.0'],
+    [{ sites: ['Reddit.com'] }, 'browser.social.sites.0'],
+    [{ sites: ['reddit'] }, 'browser.social.sites.0'],
+    [{ sites: [] }, 'browser.social.sites'],
+    [{ minActionDelayMs: 5000, maxActionDelayMs: 1000 }, 'browser.social.maxActionDelayMs'],
+    [{ minActionDelayMs: 20000 }, 'browser.social.maxActionDelayMs'],
+    [{ maxPagesPerMinute: 0 }, 'browser.social.maxPagesPerMinute'],
+    [{ maxRuns: 0 }, 'browser.social.maxRuns'],
+    [{ pace: 'slow' }, 'browser.social'],
+  ])('browser.social %j is refused at %s', (social, path) => {
+    expect(() => loadConfig(writeConfig({ browser: { social } }))).toThrow(path);
   });
 
   it('bif.config.example.json is valid', () => {

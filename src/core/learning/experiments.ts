@@ -98,6 +98,10 @@ export function startExperiment(deps: ResearchDeps, input: ExperimentInput): { e
   if (!FINISHED.has(source.status)) throw new ExperimentError('invalid', `task '${source.id}' has not finished (status ${source.status})`);
   if (isExperimentTask(store, source.id)) throw new ExperimentError('invalid', `task '${source.id}' is itself an experiment arm task`);
   if (!store.workspaces.get(source.workspaceId)) throw new ExperimentError('not_found', `workspace '${source.workspaceId}' not found`);
+  // Social browsing: an arm would read the owner's accounts again under another prompt or model; never.
+  if (source.needsSocial) {
+    throw new ExperimentError('forbidden', `task '${source.id}' reads social sites through the owner's Chrome: experiments on social tasks are not offered`);
+  }
   // Ruling R4: no browser experiments by default; when allowed, the start must confirm the repeats.
   if (source.needsBrowser) {
     if (config.experiments?.allowBrowser !== true) {

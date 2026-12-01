@@ -68,6 +68,22 @@ export const CLAUDE_EXPECTED_TOOLS = ['Read', 'Bash', 'ToolSearch', 'WebFetch', 
  */
 export const CLAUDE_TOOL_AGENTS: Readonly<Partial<Record<(typeof CLAUDE_EXPECTED_TOOLS)[number], string>>> = { WebFetch: 'web-fetch' };
 
+/**
+ * `--tools` value of social runs (`spec.ownerSession`): an allowlist, like offline runs, so no built-in that could reach
+ * the owner's Chrome around the social proxy, or the owner's files, is offered, whatever a later release adds (a shell
+ * can open the Browser MCP daemon's socket; Read can send any file the owner can read to the model, its token included;
+ * a sub-agent has tools of its own). ToolSearch loads the deferred MCP tool schemas. The social proxy keeps each read
+ * small enough to come back inline, so no result is left to a file only Read could open. MCP tools (the harness,
+ * `social`) are not built-ins. Checked with Claude Code 2.1.332: the init event lists ToolSearch alone.
+ */
+export const CLAUDE_SOCIAL_TOOLS = 'ToolSearch';
+
+/** MCP server start-up timeout of a social run (`MCP_TIMEOUT`, default 30 s): npx may fetch the Browser MCP server first. */
+const SOCIAL_MCP_START_TIMEOUT_MS = 60_000;
+
+/** `WebFetch` deny rules for the social sites and their subdomains (`domain:*.<site>` needs Claude Code 2.1.172 or later). */
+export const webFetchDenials = (sites: readonly string[]): string[] => sites.flatMap((s) => [`WebFetch(domain:${s})`, `WebFetch(domain:*.${s})`]);
+
 /** The built-in that starts a sub-agent (`Task` in the init event's tool list). */
 const CLAUDE_SUBAGENT_TOOL = 'Task';
 
@@ -118,13 +134,20 @@ export function builtinToolChange(offer: ClaudeOffer): { unsorted: string[]; mis
  * tool is not offered at all (checked with 2.1.325: absent from the init event's tool list).
  * Effort (`spec.effort`): `--effort <level>` (help: "Effort level for the current session (low, medium,
  * high, xhigh, max)"); the level is passed as configured and the CLI judges it.
+ * `--no-chrome` (help: "Turn off Claude in Chrome"): no run drives the person's Chrome through Claude Code's own
+ * extension, whatever their settings say; a social run reads the owner's Chrome only through the `social` server.
+ * Social runs (`spec.ownerSession`): `--tools CLAUDE_SOCIAL_TOOLS` (an allowlist; the init event's built-ins are not
+ * checked, as for offline runs) and `MCP_TIMEOUT` is raised;
+ * `MCP_TOOL_TIMEOUT` already covers the social proxy's paced calls.
+ * Social sites (`spec.socialSites`): `WebFetch(domain:…)` deny rules for every run (`webFetchDenials`).
  */
 export class ClaudeAdapter implements CliAdapter {
   readonly id = 'claude' as const;
   readonly offline = true;
+  readonly ownerSession = true;
   private readonly toolNames = new Map<string, string>();
-  /** Set by `buildCommand`: an offline run is offered no built-in on purpose. */
-  private offlineRun = false;
+  /** Set by `buildCommand`: an offline or social run is offered a fixed set of built-ins on purpose (`--tools`). */
+  private restrictedRun = false;
 
   constructor(private readonly command = 'claude') {}
 
@@ -132,8 +155,9 @@ export class ClaudeAdapter implements CliAdapter {
     const mcpPath = join(spec.cwd, CLAUDE_MCP_FILE);
     const mcp = { mcpServers: { bif: { type: 'http', url: spec.mcpUrl }, ...spec.extraMcpServers } };
     const withheld = Object.entries(spec.withheldTools ?? {}).flatMap(([server, tools]) => tools.map((t) => `mcp__${server}__${t}`));
-    const denied = spec.offline ? withheld : [...CLAUDE_REMOVED_TOOLS, ...withheld];
-    this.offlineRun = spec.offline === true;
+    const allowed = spec.offline ? CLAUDE_OFFLINE_TOOLS : spec.ownerSession ? CLAUDE_SOCIAL_TOOLS : undefined;
+    const denied = [...(allowed === undefined ? CLAUDE_REMOVED_TOOLS : []), ...withheld, ...webFetchDenials(spec.socialSites ?? [])];
+    this.restrictedRun = allowed !== undefined;
     return {
       cmd: this.command,
       args: [
@@ -144,15 +168,16 @@ export class ClaudeAdapter implements CliAdapter {
         ...(spec.effort ? ['--effort', spec.effort] : []),
         '--mcp-config', mcpPath,
         '--strict-mcp-config',
+        '--no-chrome',
         '--no-session-persistence',
         ...(spec.sessionId ? ['--session-id', spec.sessionId] : []),
         ...(denied.length ? ['--disallowedTools', denied.join(',')] : []),
-        ...(spec.offline ? ['--tools', CLAUDE_OFFLINE_TOOLS] : []),
+        ...(allowed !== undefined ? ['--tools', allowed] : []),
         '--append-system-prompt', safePositional(spec.systemPrompt),
         '--dangerously-skip-permissions',
       ],
       files: [{ path: mcpPath, content: JSON.stringify(mcp, null, 2) }],
-      env: { MCP_TOOL_TIMEOUT: String(24 * 60 * 60 * 1000) },
+      env: { MCP_TOOL_TIMEOUT: String(24 * 60 * 60 * 1000), ...(spec.ownerSession ? { MCP_TIMEOUT: String(SOCIAL_MCP_START_TIMEOUT_MS) } : {}) },
     };
   }
 
@@ -165,7 +190,7 @@ export class ClaudeAdapter implements CliAdapter {
     if (!d) return plainLineEvents(line);
     switch (d.type) {
       case 'system':
-        if (d.subtype === 'init' && Array.isArray(d.tools) && !this.offlineRun) this.checkBuiltins(d);
+        if (d.subtype === 'init' && Array.isArray(d.tools) && !this.restrictedRun) this.checkBuiltins(d);
         return [];
       case 'assistant':
         return this.assistant(d);

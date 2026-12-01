@@ -666,7 +666,7 @@ async function workerStep(
   const role = roleForTask(initial);
   const system =
     experimentWorkerPrompt(store, taskId) ?? // learning loop WP-F: an experiment arm's worker prompt version
-    workerSystemPrompt(config, role, initial.needsBrowser, initial.type, calibrationScope(store, config, initial.workspaceId, { taskId })); // stored lessons-off flag
+    workerSystemPrompt(config, role, initial, initial.type, calibrationScope(store, config, initial.workspaceId, { taskId })); // stored lessons-off flag
   const version = promptVersion(system);
   let reason = '';
   for (let attempt = 1; attempt <= WORKER_STEP_ATTEMPTS; attempt++) {
@@ -677,9 +677,20 @@ async function workerStep(
     const res = await runAgent(deps, {
       kind, role, workspaceId: task.workspaceId, task, round, attempt, prompt, systemPrompt: system,
       model: task.model, needsBrowser: task.needsBrowser, promptVersion: version,
+      ...(task.needsSocial ? { social: true } : {}),
       ...(reads.length ? { promptReads: reads } : {}),
     });
     throwIfAborted(deps.signal);
+    if (res.socialUnavailable !== undefined) {
+      // The run went on without the owner's Chrome and was told to record the social part as not covered.
+      recordHarnessDecision(
+        store,
+        { agentRunId: res.agentRunId, workspaceId: task.workspaceId, role, model: task.model, promptVersion: version },
+        'decision',
+        { event: 'social_unavailable', step: kind, round, attempt, reason: res.socialUnavailable },
+        [task.id],
+      );
+    }
     const outputs = getRunOutputs(store, res.agentRunId);
     // A revision only counts when every issue got a respond_to_review (fix | pushback).
     const answered = new Set(outputs.responses.map((r) => r.issueId));

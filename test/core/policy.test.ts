@@ -59,7 +59,7 @@ describe('action policy', () => {
     for (const a of cfg.actionPolicy.never) expect(text).toContain(`- ${a}`);
     expect(text).toMatch(/request_approval/);
     // Appended to every worker system prompt (and the reviewer's).
-    for (const sys of [workerSystemPrompt(cfg), workerSystemPrompt(cfg, 'synthesizer', true), reviewerSystemPrompt(cfg)]) {
+    for (const sys of [workerSystemPrompt(cfg), workerSystemPrompt(cfg, 'synthesizer', { needsBrowser: true }), reviewerSystemPrompt(cfg)]) {
       for (const a of cfg.actionPolicy.approvalRequired) expect(sys).toContain(a);
     }
   });
@@ -80,8 +80,8 @@ describe('browser config', () => {
     cfg.browser.mcpServers = { pw: { command: 'x' } };
     expect(browserMcpServers(cfg)).toEqual({});
     expect(browserPromptNote(cfg)).toMatch(/T3 Code browser tools/);
-    expect(workerSystemPrompt(cfg, 'worker', true)).toMatch(/T3 Code browser tools/);
-    expect(workerSystemPrompt(cfg, 'worker', false)).not.toMatch(/T3 Code browser tools/);
+    expect(workerSystemPrompt(cfg, 'worker', { needsBrowser: true })).toMatch(/T3 Code browser tools/);
+    expect(workerSystemPrompt(cfg, 'worker', { needsBrowser: false })).not.toMatch(/T3 Code browser tools/);
   });
 });
 

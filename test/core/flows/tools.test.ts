@@ -517,11 +517,11 @@ describe('flow worker tools', () => {
     const t = setup();
     const walk = promptTemplate('flow_walkthrough').trim();
     const reviews = promptTemplate('flow_reviews').trim();
-    expect(workerSystemPrompt(t.config, 'worker', true, 'flow_walkthrough')).toContain(walk);
-    expect(workerSystemPrompt(t.config, 'worker', true, 'flow_reviews')).toContain(reviews);
-    expect(workerSystemPrompt(t.config, 'worker', true, 'flow_walkthrough')).not.toContain(reviews);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'news_scan')).not.toContain(walk);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'news_scan')).not.toContain(reviews);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: true }, 'flow_walkthrough')).toContain(walk);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: true }, 'flow_reviews')).toContain(reviews);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: true }, 'flow_walkthrough')).not.toContain(reviews);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan')).not.toContain(walk);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan')).not.toContain(reviews);
     expect(promptTemplate('worker')).toMatch(/save_flow/);
     // The prompt names exactly what the tools accept.
     for (const reason of ['payment', 'phone', 'kyc', 'captcha', 'approval_needed', 'error', 'not_found']) expect(walk).toContain(`\`${reason}\``);

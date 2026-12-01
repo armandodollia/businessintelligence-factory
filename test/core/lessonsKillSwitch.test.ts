@@ -34,7 +34,7 @@ function withRule() {
 describe('R1: lessons.enabled false is a kill switch for prompts too', () => {
   it('leaves accepted rules out of prompts and records the changed prompt version', () => {
     const t = withRule();
-    const prompt = () => workerSystemPrompt(t.config, 'worker', false, 'news_scan', calibrationScope(t.store, t.config, t.a.id));
+    const prompt = () => workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan', calibrationScope(t.store, t.config, t.a.id));
     const on = rolePromptVersion(t.config, 'worker', calibrationScope(t.store, t.config, t.a.id));
     expect(prompt()).toContain(t.rule.marker);
 

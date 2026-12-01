@@ -28,6 +28,8 @@ import { runCombine } from '../stakeholders/combine.js'; // stakeholder position
 import { colleaguesToFollow, treeCompetitors } from '../stakeholders/personas.js'; // stakeholder personas
 import { ensureQuestions } from '../stakeholders/questions.js'; // stakeholder personas
 import { stakeholdersSettings } from '../stakeholders/settings.js'; // stakeholder personas
+import { socialModel } from '../harness/social/model.js'; // social browsing
+import { socialSettings } from '../harness/social/settings.js'; // social browsing
 import { holdStarts, isPipelineLocked, PipelineBusyError, tryLockPipeline } from './lock.js';
 import { abortStoppable, hasStoppableWork, runStoppable, STOPPED_REQUEST_RESPONSE } from './stop.js';
 import { ESCALATION_KIND, inEscalationRerun } from '../escalation/context.js';
@@ -122,6 +124,8 @@ export const proposeTasksHandler: ExtraToolHandler = async (ctx, rawInput, deps)
       defaultModel: ModelRef;
       /** KS-5: facts the task is asked to re-check (shown with their claims in the worker's prompt). */
       recheckFactIds?: string[];
+      /** Social browsing: the model asked for, when a social task was moved to a provider that can take social runs. */
+      socialRoutedFrom?: ModelRef;
     }> = [];
     const rejected: Array<{ index: number; type: string; reason: string; duplicateOf?: string }> = [];
     const now = new Date().toISOString();
@@ -129,13 +133,21 @@ export const proposeTasksHandler: ExtraToolHandler = async (ctx, rawInput, deps)
       let reason: string | undefined;
       const dupOf = keys.get(taskKey(t));
       const defaultModel = defaultTaskModel(config, t.type);
-      const model = t.model ?? defaultModel;
+      const asked = t.model ?? defaultModel;
+      // Social browsing: only a provider that can be locked down to the owner's Chrome (Claude) takes a social task.
+      const model = t.needs_social ? (socialModel(config, asked) ?? asked) : asked;
       if (!allowedTypes.includes(t.type)) {
         reason = `task type '${t.type}' is not allowed in phase '${rr.phase}' (allowed: ${allowedTypes.join(', ') || 'none'})`;
       } else if (!models.some((m) => sameModel(m, model))) {
         reason = `model '${modelName(model)}' is not enabled (allowed: ${models.map(modelName).join(', ')})`;
       } else if (dupOf) {
         reason = `duplicate of task ${dupOf} already in this phase run (same type, subject and brief)`;
+      } else if (t.needs_social && !socialSettings(config).enabled) {
+        reason = "needs_social is set but social browsing is off (browser.social.enabled): propose it again without needs_social, or drop it";
+      } else if (t.needs_social && t.needs_browser) {
+        reason = 'needs_social and needs_browser in one task: a social task gets no research browser. Propose the social reading and the other sites as two tasks';
+      } else if (t.needs_social && sameModel(model, asked) && !socialModel(config, asked)) {
+        reason = 'needs_social is set but no enabled provider can take social runs (they run on Claude): propose it again without needs_social, or drop it';
       } else if (remaining <= 0) {
         reason = `exceeds limits.maxTasksPerRun (${config.limits.maxTasksPerRun}) for this phase run`;
       } else if (
@@ -167,6 +179,7 @@ export const proposeTasksHandler: ExtraToolHandler = async (ctx, rawInput, deps)
         createdAt: now,
       };
       if (t.subject !== undefined) task.subject = t.subject;
+      if (t.needs_social) task.needsSocial = true;
       store.tasks.insert(task);
       keys.set(taskKey(task), task.id);
       remaining--;
@@ -174,6 +187,7 @@ export const proposeTasksHandler: ExtraToolHandler = async (ctx, rawInput, deps)
         index, taskId: task.id, type: t.type, model, defaultModel,
         modelSource: t.model && !sameModel(t.model, defaultModel) ? 'override' : 'default',
         ...(t.recheck_fact_ids?.length ? { recheckFactIds: [...new Set(t.recheck_fact_ids)] } : {}), // KS-5
+        ...(sameModel(model, asked) ? {} : { socialRoutedFrom: asked }),
       });
     });
     // Explicit model overrides are listed on their own so they are easy to audit and rate.
@@ -349,6 +363,7 @@ export function orchestratorPromptWithReads(store: Store, config: BifConfig, rr:
       .join('\n') || '- (no task types in this phase)'}`,
     `## Task budget\n${remaining} more task(s) may be proposed in this phase run (limits.maxTasksPerRun = ${config.limits.maxTasksPerRun}).`,
   ];
+  if (socialSettings(config).enabled) parts.push(socialNote(config));
   const following = rr.phase === 'stakeholders' ? followNote(store, config, rr) : '';
   if (following) parts.push(following);
   const results: RetrievalResultRef[] = [];
@@ -377,6 +392,11 @@ export function orchestratorPromptWithReads(store: Store, config: BifConfig, rr:
     reads.push({ query: `task results ${rr.id}`, scope: 'node', results: unique, pieces: [], tokensReturned: resultTokens, uploadDerived: anyUploadDerived(store, unique) });
   }
   return { prompt: parts.join('\n\n'), reads };
+}
+
+/** Social browsing is on: the sites a task with `needs_social` reads (without this section it is off). */
+function socialNote(config: BifConfig): string {
+  return `## Social browsing\nOn. Social and community sites (each with its subdomains): ${socialSettings(config).sites.join(', ')}.`;
 }
 
 /**
@@ -992,6 +1012,8 @@ export function resumeInterrupted(deps: ResearchDeps): ResumeReport {
     if (run.pid !== undefined) killOrphanGroup(run.pid, run.pidStartedAt);
     // What its CLI left outside the data folder (docs/data-storage.md) goes too.
     deps.supervisor.removeRunLeftovers(run);
+    // What its social proxy judged, if it was a social run, as policy events (the run never got to record them).
+    deps.supervisor.recoverSocialRun(run);
     if (tokens) tokens.revoke(run.token);
     else if (!run.token.startsWith('revoked:')) store.agentRuns.update(run.id, { token: `revoked:${run.token}` });
     store.agentRuns.update(run.id, { status: 'failed', endedAt: now, failureReason: INTERRUPTED_RUN_REASON });

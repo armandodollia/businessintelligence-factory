@@ -217,7 +217,7 @@ describe('save_stakeholder only in stakeholder tasks', () => {
 
   it('the company-audit and filings notes ask only to capture the public pages', () => {
     for (const type of ['own_company_audit', 'public_filings'] as const) {
-      const prompt = workerSystemPrompt(defaultConfig, 'worker', false, type);
+      const prompt = workerSystemPrompt(defaultConfig, 'worker', { needsBrowser: false }, type);
       const note = prompt.split('\n').find((l) => l.startsWith('For this task:'))!;
       expect(note).toMatch(/capture the public leadership, ownership and investor pages/);
       expect(note).not.toMatch(/save_stakeholder|save (the |each )?stakeholder/i);

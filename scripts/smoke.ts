@@ -526,7 +526,7 @@ async function knowledgeSmoke(provider: ProviderId, booted: Booted, dir: string)
   const off = events.on((e) => {
     if (e.type === 'tool_call' && e.workspaceId === wsId) bus.push({ tool: e.tool, ok: e.ok, ...(e.error ? { error: e.error } : {}) });
   });
-  const system = workerSystemPrompt(config, 'worker', false, 'news_scan');
+  const system = workerSystemPrompt(config, 'worker', { needsBrowser: false }, 'news_scan');
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   const fail = (detail: string): KsResult => ({
@@ -885,7 +885,7 @@ async function flowsSmoke(provider: ProviderId, booted: Booted): Promise<FlResul
     const off = events.on((e) => {
       if (e.type === 'tool_call' && e.workspaceId === w.wsId) bus.push({ tool: e.tool, ok: e.ok, ...(e.error ? { error: e.error } : {}) });
     });
-    const system = workerSystemPrompt(config, 'worker', false, 'flow_walkthrough');
+    const system = workerSystemPrompt(config, 'worker', { needsBrowser: false }, 'flow_walkthrough');
     let out: Awaited<ReturnType<typeof supervisor.run>>;
     try {
       out = await supervisor.run({

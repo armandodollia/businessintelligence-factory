@@ -188,6 +188,11 @@ export interface Task {
   subject?: string;
   model: ModelRef;
   needsBrowser: boolean;
+  /**
+   * The task reads social sites through the owner's own Chrome (`browser.social`, migration 53): its worker runs are
+   * social runs, and what it captures or saves is private (upload-derived). Absent: it does not.
+   */
+  needsSocial?: true;
   acceptanceCriteria: string[];
   status: 'queued' | 'running' | 'reviewing' | 'waiting_user' | 'verified' | 'unverified' | 'failed';
   round: number;

@@ -1,8 +1,10 @@
 import type { BifConfig } from '../config/schema.js';
 import { browserPromptNote } from '../harness/browser.js';
+import { socialPromptSection } from '../harness/social/prompt.js';
+import { socialSettings } from '../harness/social/settings.js';
 import { policyPrompt } from '../policy/actionPolicy.js';
 import { loadPrompt, promptTemplate, withCalibration, type CalibrationScope } from '../prompts/index.js';
-import type { Role, TaskType } from '../types.js';
+import type { Role, Task, TaskType } from '../types.js';
 
 /** Task types whose workers also get `persona_profile.md` (they build / save personas). */
 const PERSONA_TASK_TYPES: ReadonlySet<TaskType> = new Set(['persona_profile', 'audience_segments']);
@@ -43,7 +45,8 @@ const REVIEWER_TASK_NOTES: Partial<Record<TaskType, string>> = {
  * types only) + `competitors.md` (competitor discovery / flow walkthroughs) + `hypotheses.md`
  * (symptom hypotheses) + `flow_walkthrough.md` / `flow_reviews.md` and `own_stakeholders.md` /
  * `competitor_stakeholders.md` (those task types) + a one-line note (company audit, public filings) + the action
- * policy rendered from config (always) + the browser note (browser-using tasks only) + the business
+ * policy rendered from config (always) + the browser note (browser-using tasks only) + the social-browsing skill
+ * (tasks that read social sites, `socialPromptSection`: its rules come after the action policy and win over it) + the business
  * tree's approved calibration appendix for the role
  * (`<dataDir>/<root>/calibration/<role>.md`, when `scope` is given), so applying a calibration
  * patch changes the prompt version of that business's worker and synthesizer runs alike.
@@ -51,7 +54,7 @@ const REVIEWER_TASK_NOTES: Partial<Record<TaskType, string>> = {
 export function workerSystemPrompt(
   config: BifConfig,
   role: Role = 'worker',
-  needsBrowser = false,
+  access: Pick<Task, 'needsBrowser' | 'needsSocial'> = { needsBrowser: false },
   taskType?: TaskType,
   scope?: CalibrationScope,
 ): string {
@@ -67,7 +70,8 @@ export function workerSystemPrompt(
   const note = taskType && TASK_TYPE_NOTES[taskType];
   if (note) parts.push(note);
   parts.push(policyPrompt(config));
-  if (needsBrowser) parts.push(browserPromptNote(config));
+  if (access.needsBrowser) parts.push(browserPromptNote(config));
+  if (access.needsSocial) parts.push(socialPromptSection(socialSettings(config)));
   return withCalibration(parts.join('\n\n'), role, scope);
 }
 

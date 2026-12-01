@@ -500,6 +500,10 @@ export const toolInputSchemas = {
             .optional()
             .describe('Omit to use the configured default for the task type (listed in your prompt); set only to override it'),
           needs_browser: z.boolean(),
+          needs_social: z
+            .boolean()
+            .optional()
+            .describe("True only if the task must read social or community sites (listed in your context) through the owner's Chrome"),
           acceptance_criteria: z.array(z.string().min(1)).min(1),
           // Knowledge store KS-5: facts the task must re-check (confirm, replace or retract).
           recheck_fact_ids: z

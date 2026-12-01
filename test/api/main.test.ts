@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { boot } from '../../src/api/main.js';
+import { boot, warnIfSocialUnavailable } from '../../src/api/main.js';
 import { feedbackOutcomesRegistered } from '../../src/core/learning/feedbackOutcomes.js';
 
 describe('boot', () => {
@@ -62,6 +62,19 @@ describe('boot', () => {
       }
     } finally {
       await Promise.all(boots.map((b) => b.close()));
+    }
+  });
+
+  it("warns the owner at startup when social browsing is on and their Chrome cannot be used, with the server's own words", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await warnIfSocialUnavailable(async () => ({ ready: false, status: 'needs_pairing', detail: "Click Allow in the Browser MCP extension's popup. The code is 482 913" }));
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/browser\.social is on but the owner's Chrome cannot be used through Browser MCP \(needs pairing approval: Click Allow .* 482 913\)\. Social tasks run without it/));
+      warn.mockClear();
+      await warnIfSocialUnavailable(async () => ({ ready: true }));
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
     }
   });
 

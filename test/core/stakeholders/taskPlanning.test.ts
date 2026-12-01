@@ -124,7 +124,7 @@ describe('stakeholder task prompts and tools', () => {
   });
 
   it('each task type gets its own prompt', () => {
-    const own = workerSystemPrompt(defaultConfig, 'worker', false, 'own_stakeholders');
+    const own = workerSystemPrompt(defaultConfig, 'worker', { needsBrowser: false }, 'own_stakeholders');
     expect(own).not.toContain('no web access');
     expect(own).toContain('public web');
     const opening = own.slice(own.indexOf('# Task type: own_stakeholders')).split('\n## ')[0]!;
@@ -135,12 +135,12 @@ describe('stakeholder task prompts and tools', () => {
     expect(own).toContain('save_artifact');
     expect(own).toContain('save_stakeholder');
     expect(own).toMatch(/`team` or `system`/);
-    const comp = workerSystemPrompt(defaultConfig, 'worker', true, 'competitor_stakeholders');
+    const comp = workerSystemPrompt(defaultConfig, 'worker', { needsBrowser: true }, 'competitor_stakeholders');
     expect(comp).toMatch(/public sources only/i);
     expect(comp).toMatch(/never search for a person who is not named in public evidence/i);
     expect(comp).not.toContain('no web access');
     for (const type of ['own_company_audit', 'public_filings'] as const) {
-      expect(workerSystemPrompt(defaultConfig, 'worker', true, type)).toMatch(/leadership, ownership and investor pages/);
+      expect(workerSystemPrompt(defaultConfig, 'worker', { needsBrowser: true }, type)).toMatch(/leadership, ownership and investor pages/);
     }
   });
 

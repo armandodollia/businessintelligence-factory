@@ -15,14 +15,21 @@ export function canRunOffline(config: Pick<BifConfig, 'providers'>, provider: Pr
 }
 
 /**
+ * The model for a run only some providers can take (`can`): `preferred` when its provider can (and it is an allowed
+ * model of it); else the first allowed model of a provider that can; else `undefined`.
+ */
+export function modelFor(config: Pick<BifConfig, 'providers'>, preferred: ModelRef, can: (provider: ProviderId) => boolean): ModelRef | undefined {
+  if (can(preferred.provider) && config.providers[preferred.provider].models.includes(preferred.model)) return preferred;
+  return PROVIDER_IDS.filter(can).flatMap((provider) => config.providers[provider].models.map((model): ModelRef => ({ provider, model })))[0];
+}
+
+/**
  * The model for an offline run: `preferred` when its provider can run offline (and it is an allowed
  * model of it); else the first allowed model of an enabled provider that can; else `undefined` (no
  * enabled provider can run offline).
  */
 export function offlineModel(config: Pick<BifConfig, 'providers'>, preferred: ModelRef): ModelRef | undefined {
-  if (canRunOffline(config, preferred.provider) && config.providers[preferred.provider].models.includes(preferred.model)) return preferred;
-  return PROVIDER_IDS.filter((id) => canRunOffline(config, id))
-    .flatMap((provider) => config.providers[provider].models.map((model): ModelRef => ({ provider, model })))[0];
+  return modelFor(config, preferred, (provider) => canRunOffline(config, provider));
 }
 
 /** Why offline work cannot run: no enabled provider can run offline. */

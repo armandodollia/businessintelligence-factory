@@ -82,6 +82,8 @@ function toOpenCodeMcp(server: unknown): unknown {
 export class OpenCodeAdapter implements CliAdapter {
   readonly id = 'opencode' as const;
   readonly offline = true;
+  /** Not checked with a live OpenCode run, and its sessions keep page text outside BIF's data folder. */
+  readonly ownerSession = false;
   private failed = false;
 
   constructor(private readonly command = 'opencode') {}

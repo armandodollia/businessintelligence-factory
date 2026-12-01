@@ -37,16 +37,29 @@ export function claudeProjectDirName(path: string): string | undefined {
 }
 
 /** Where Claude Code keeps its files: its folder, and its temp root (none on Windows, where it was not checked). */
-export type ClaudeFolders = { configDir: string; tmpRoot?: string };
+export type ClaudeFolders = { configDir: string; tmpRoot?: string; cacheRoot?: string };
 
 /**
  * Claude Code's folders as it finds them: `CLAUDE_CONFIG_DIR`, else `~/.claude`; the temp root
- * `<CLAUDE_CODE_TMPDIR, else /tmp>/claude-<uid>` (POSIX only: it is named after the user id; `uid` null: none).
+ * `<CLAUDE_CODE_TMPDIR, else /tmp>/claude-<uid>` (POSIX only: it is named after the user id; `uid` null: none); the
+ * cache root `claude-cli-nodejs` in the platform's cache folder, where it keeps a folder of MCP server logs per working
+ * directory (seen on macOS with 2.1.332; the other platforms' places are where its path library puts them).
  */
-export function claudeFolders(env: NodeJS.ProcessEnv = process.env, home = homedir(), uid: number | null = process.getuid?.() ?? null): ClaudeFolders {
+export function claudeFolders(
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+  uid: number | null = process.getuid?.() ?? null,
+  platform: NodeJS.Platform = process.platform,
+): ClaudeFolders {
   const configDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
-  if (uid === null) return { configDir };
-  return { configDir, tmpRoot: join(env.CLAUDE_CODE_TMPDIR || '/tmp', `claude-${uid}`) };
+  const cacheRoot =
+    platform === 'darwin'
+      ? join(home, 'Library', 'Caches', 'claude-cli-nodejs')
+      : platform === 'win32'
+        ? join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'claude-cli-nodejs', 'Cache')
+        : join(env.XDG_CACHE_HOME || join(home, '.cache'), 'claude-cli-nodejs');
+  if (uid === null) return { configDir, cacheRoot };
+  return { configDir, tmpRoot: join(env.CLAUDE_CODE_TMPDIR || '/tmp', `claude-${uid}`), cacheRoot };
 }
 
 /** Real path of `p`, or `p` made absolute when it does not exist (any more). */
@@ -91,7 +104,8 @@ export type RunTrace = { cwd: string; sessionIds: readonly string[] };
  *   results too large to return inline (`<id>/tool-results/`);
  * - `session-env/<session id>/` (empty);
  * - `<temp root>/<project folder of its cwd>/`: per session a `tasks/` folder with the output of shell commands
- *   (left with content when the run is killed while a command runs).
+ *   (left with content when the run is killed while a command runs);
+ * - `<cache root>/<project folder of its cwd>/`: the logs of its MCP servers (`mcp-logs-<server>/`, 2.1.332).
  * The project folder is named after the working directory as Claude Code saw it (its real path) and as BIF
  * named it; both are tried. Returns the removed paths.
  */
@@ -105,7 +119,7 @@ export function removeClaudeRunLeftovers(run: RunTrace, where: ClaudeFolders = c
     );
   }
   for (const name of names) {
-    for (const parent of [join(where.configDir, 'projects'), ...(where.tmpRoot ? [where.tmpRoot] : [])]) {
+    for (const parent of [join(where.configDir, 'projects'), ...(where.tmpRoot ? [where.tmpRoot] : []), ...(where.cacheRoot ? [where.cacheRoot] : [])]) {
       const r = removeChild(parent, name);
       if (r) removed.push(r);
     }

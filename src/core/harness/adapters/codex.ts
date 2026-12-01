@@ -89,6 +89,8 @@ export function userCodexHome(env: NodeJS.ProcessEnv = process.env): string {
 export class CodexAdapter implements CliAdapter {
   readonly id = 'codex' as const;
   readonly offline = false;
+  /** Its shell and built-in web and browser tools cannot all be turned off with certainty (see `offline`). */
+  readonly ownerSession = false;
   private readonly started = new Set<string>();
 
   constructor(private readonly command = 'codex') {}

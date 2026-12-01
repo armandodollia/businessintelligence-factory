@@ -77,8 +77,8 @@ describe('the brief in prompts', () => {
     const scope = calibrationScope(t.store, t.config, 'ws_a');
     expect(loadPrompt('orchestrator', scope).text).toContain(brief);
     expect(loadPrompt('interviewer', scope).text).toContain(brief);
-    expect(workerSystemPrompt(t.config, 'synthesizer', true, 'news_scan', scope)).toContain(brief);
-    expect(workerSystemPrompt(t.config, 'worker', true, 'news_scan', scope)).not.toContain('The person you work for');
+    expect(workerSystemPrompt(t.config, 'synthesizer', { needsBrowser: true }, 'news_scan', scope)).toContain(brief);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: true }, 'news_scan', scope)).not.toContain('The person you work for');
     expect(escalationSystemPrompt(t.config, scope)).not.toContain('The person you work for');
     expect(loadPrompt('persona_learning', scope).text).not.toContain('The person you work for');
     expect(loadPrompt('user_persona_learning', scope).text).not.toContain(brief);

@@ -12,6 +12,10 @@ Code: `src/core/scoring/export.ts`, `src/core/internal/`, `src/api/routes.ts`.
   it off (see [knowledge-store.md](knowledge-store.md#scans-and-images-two-pass-ocr)).
 - With `telemetry.otlp.enabled`, bus events (ids, types and statuses only) go to your OTLP endpoint.
 - Research agents browse the web on the research profile (see [setup.md](setup.md#research-browser-profile)).
+- With `browser.social.enabled`, social tasks read social sites through your own Chrome, logged in as
+  you, and send what they read to their model provider (see
+  [setup.md](setup.md#social-browsing-your-own-chrome)). BIF puts none of your account or profile details into
+  their prompts, and they are told never to copy them into findings.
 
 Uploads appear in prompts as metadata only (id, type, size, date). Agents read upload text only
 through the knowledge read tools, and every such read is logged.
@@ -41,7 +45,9 @@ The JSONL export (`GET /api/workspaces/:id/export`) leaves out by default, unles
   fact confirmed with an upload, a later version of such a fact, a record citing one;
   `explainUploadDerived` says why);
 - every judgment of an **upload-exposed run**, that is a run that was *shown* upload-derived text by
-  a read tool or its prompt, even if it cited none;
+  a read tool or its prompt, even if it cited none, or a social run that read through your own
+  session (`agent_runs.owner_session`; one that never opened a page through it is not), whose reads,
+  captures and captions count as its outputs;
 - the **task of such a run**: its reviews, deliverable decisions and outputs;
 - later judgments that **cite one of those outputs**, treated like an upload: by id, through a record
   that cites it (a recommendation's findings), or because their task's outputs cite it (then all of

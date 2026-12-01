@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { BifConfig } from '../config/schema.js';
 import { runtimePaths } from '../runtime/paths.js';
 import { childEnv, commandFor, groupAlive, isOurProcess, killTreeNow, signalTree, startTimeOf } from './platform.js';
+import { socialSettings } from './social/settings.js';
 
 /** MCP server name browser-using runs see the shared browser under (`mcp__browser__*` tools). */
 export const SHARED_BROWSER_NAME = 'browser';
@@ -22,17 +23,65 @@ function substitute(v: unknown, vars: Record<string, string>): unknown {
   return v;
 }
 
+// --- social sites stay off the research browser (`browser.social`) ------------------------------------
+
+/** The research browser's option that refuses origins (`@playwright/mcp`: "semicolon-separated list of origins to block"). */
+const BLOCKED_ORIGINS_FLAG = '--blocked-origins';
+/** Arguments that start the research browser this option belongs to (`npx @playwright/mcp@<v>`, or its shipped script). */
+const isPlaywrightMcp = (args: readonly string[]): boolean => args.some((a) => a.includes('@playwright/mcp'));
+
+/**
+ * Origins the research browser refuses while social browsing is on: each social site and its subdomains. Playwright
+ * MCP reads a bare host as exactly that host (`*://<host>/**`), so `*.<site>` is listed too. Empty when it is off.
+ */
+export function socialBlockedOrigins(cfg: BrowserCfg): string[] {
+  const social = socialSettings(cfg);
+  return social.enabled ? social.sites.flatMap((site) => [site, `*.${site}`]) : [];
+}
+
+/**
+ * Research browser arguments with the social sites blocked (`socialBlockedOrigins`): merged into a
+ * `--blocked-origins` the arguments already have, else added. Arguments of another server are returned unchanged.
+ */
+export function withSocialSitesBlocked(args: string[], cfg: BrowserCfg): string[] {
+  const origins = socialBlockedOrigins(cfg);
+  if (!origins.length || !isPlaywrightMcp(args)) return args;
+  const at = args.indexOf(BLOCKED_ORIGINS_FLAG);
+  if (at < 0 || at + 1 >= args.length) return [...args.filter((a) => a !== BLOCKED_ORIGINS_FLAG), BLOCKED_ORIGINS_FLAG, origins.join(';')];
+  return args.map((a, i) => (i === at + 1 ? [a, ...origins].join(';') : a));
+}
+
+/** Whether the configured research browser cannot refuse the social sites (it is not a Playwright MCP the harness starts). */
+function socialSitesReachable(cfg: BrowserCfg): boolean {
+  if (!socialBlockedOrigins(cfg).length) return false;
+  const b = cfg.browser;
+  if (b.backend === 't3') return true;
+  if (b.mode === 'shared') return b.shared !== undefined && !isPlaywrightMcp(b.shared.args);
+  return Object.values(b.mcpServers).some((server) => {
+    const args = (server as { args?: unknown }).args;
+    return !Array.isArray(args) || !isPlaywrightMcp(args.map(String));
+  });
+}
+// --- end social sites ----------------------------------------------------------------------------------
+
 /**
  * `per_run` mode: the MCP servers each browser-using run spawns itself, with every
  * `{{profileDir}}` replaced by the absolute dedicated research profile directory (never the
- * user's everyday browser profile). Backend `t3`: `{}`; agents use the T3 Code browser tools.
+ * user's everyday browser profile), and the social sites blocked (`withSocialSitesBlocked`). Backend `t3`: `{}`;
+ * agents use the T3 Code browser tools.
  */
 export function browserMcpServers(cfg: BrowserCfg): Record<string, unknown> {
   if (cfg.browser.backend === 't3') return {};
-  return substitute(cfg.browser.mcpServers, {
+  const servers = substitute(cfg.browser.mcpServers, {
     profileDir: resolve(cfg.browser.profileDir),
     outputDir: browserOutputDir(),
   }) as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(servers).map(([name, server]) => {
+      const args = (server as { args?: unknown } | null)?.args;
+      return [name, Array.isArray(args) ? { ...(server as object), args: withSocialSitesBlocked(args.map(String), cfg) } : server];
+    }),
+  );
 }
 
 /** True when the config can give a run a browser (t3 backend, a shared server, or per-run servers). */
@@ -66,6 +115,12 @@ export function browserStartupWarnings(cfg: Pick<BifConfig, 'browser' | 'limits'
     out.push(
       `browser.mode is 'per_run': each run launches its own browser on the one research profile, so ` +
         `limits.maxBrowserRuns ${cfg.limits.maxBrowserRuns} is reduced to 1 (use mode 'shared' for parallel browsing)`,
+    );
+  }
+  if (socialSitesReachable(cfg)) {
+    out.push(
+      'browser.social is on, but the research browser is not a Playwright MCP that BIF starts (or the backend is t3): ' +
+        'it cannot refuse the social sites, so only the prompt keeps agents off them there',
     );
   }
   // Old configs list their browser server under mcpServers; in shared mode that is never used.
@@ -217,7 +272,8 @@ export class SharedBrowser {
   private async start(): Promise<string> {
     const configured = this.opts.config.browser.shared;
     if (!configured) throw new Error('browser.shared is not configured');
-    const shared = sharedBrowserCommand(configured, this.opts.shipped ?? shippedBrowser());
+    const blocked = { ...configured, args: withSocialSitesBlocked(configured.args, this.opts.config) };
+    const shared = sharedBrowserCommand(blocked, this.opts.shipped ?? shippedBrowser());
     mkdirSync(this.dir, { recursive: true });
     this.killStale();
     const port = shared.port || (await freePort());

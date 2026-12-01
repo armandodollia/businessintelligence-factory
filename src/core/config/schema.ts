@@ -117,6 +117,42 @@ export const PLAYWRIGHT_SHARED_BROWSER: z.output<typeof sharedBrowserSchema> = {
   path: '/mcp',
 };
 
+// ---------------------------------------------------------------------------
+// Social browsing (`browser.social`): social and community sites are read through the owner's own Chrome (the
+// Browser MCP extension, behind BIF's social proxy), logged in as the owner, read only and at a human pace. Optional and off by default;
+// read it through `socialSettings` (src/core/harness/social/settings.ts), which applies the defaults.
+
+/** A host suffix: lowercase labels joined by dots, no scheme, port or path (`facebook.com` also covers `www.facebook.com`). */
+const hostSuffixSchema = z.string().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'a host such as facebook.com (lowercase, no scheme, port or path)');
+
+export const socialBrowsingConfigSchema = z.strictObject({
+  /** Social runs on the owner's Chrome (default false). */
+  enabled: z.boolean().optional(),
+  /** Host suffixes that count as social sites (default `SOCIAL_SITES`). Replaces the default list. */
+  sites: z.array(hostSuffixSchema).min(1).optional(),
+  /** Least pause before each Chrome action, in ms (default 4000). */
+  minActionDelayMs: z.number().int().min(0).optional(),
+  /** Longest pause before each Chrome action, in ms (default 12000); at least `minActionDelayMs`. */
+  maxActionDelayMs: z.number().int().min(0).max(60_000).optional(),
+  /** Pages one social run may open per minute (default 3). */
+  maxPagesPerMinute: z.number().int().min(1).optional(),
+  /** Social runs at once (default 1: one Chrome, paced as one reader). */
+  maxRuns: z.number().int().min(1).optional(),
+});
+
+/** Defaults of `browser.social` (the owner's request: forums and social sites where the owner has an account). */
+export const SOCIAL_DEFAULTS = {
+  enabled: false,
+  sites: [
+    'facebook.com', 'reddit.com', 'discord.com', 'instagram.com', 'x.com', 'twitter.com', 'threads.net', 'tiktok.com',
+    'linkedin.com', 'youtube.com', 'flickr.com', 'mu-43.com', 'l-mount-forum.com',
+  ],
+  minActionDelayMs: 4000,
+  maxActionDelayMs: 12000,
+  maxPagesPerMinute: 3,
+  maxRuns: 1,
+} as const;
+
 // --- learning loop WP-B: budgets -------------------------------------------------------------
 /** A token and/or cost cap (either may be omitted). Tokens = input + output + cache read + cache write. */
 export const budgetCapSchema = z.strictObject({
@@ -695,6 +731,8 @@ export const bifConfigSchema = z
       /** `per_run` mode: passed to each CLI's MCP config (`{{profileDir}}` substituted). */
       mcpServers: z.record(z.string(), z.unknown()),
       profileDir: z.string().min(1),
+      /** Social and community sites through the owner's Chrome. See `socialBrowsingConfigSchema`. */
+      social: socialBrowsingConfigSchema.optional(),
     }),
     identity: z.strictObject({
       emailProvider: z.enum(['catchall', 'mailtm']),
@@ -812,6 +850,10 @@ export const bifConfigSchema = z
     const ex = cfg.knowledge?.extraction;
     if (ex && (ex.chunkTokens ?? KNOWLEDGE_DEFAULTS.extraction.chunkTokens) > (ex.maxChunkTokens ?? KNOWLEDGE_DEFAULTS.extraction.maxChunkTokens)) {
       ctx.addIssue({ code: 'custom', path: ['knowledge', 'extraction', 'chunkTokens'], message: 'must not exceed maxChunkTokens' });
+    }
+    const social = cfg.browser.social;
+    if ((social?.minActionDelayMs ?? SOCIAL_DEFAULTS.minActionDelayMs) > (social?.maxActionDelayMs ?? SOCIAL_DEFAULTS.maxActionDelayMs)) {
+      ctx.addIssue({ code: 'custom', path: ['browser', 'social', 'maxActionDelayMs'], message: 'must be at least minActionDelayMs' });
     }
     if (cfg.identity.emailProvider === 'catchall' && !cfg.identity.catchallDomain) {
       ctx.addIssue({

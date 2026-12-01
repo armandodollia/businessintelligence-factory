@@ -423,7 +423,7 @@ export function rolePromptText(config: BifConfig, role: Role, scope: Calibration
   switch (role) {
     case 'worker':
     case 'synthesizer':
-      return workerSystemPrompt(config, role, false, undefined, scope);
+      return workerSystemPrompt(config, role, { needsBrowser: false }, undefined, scope);
     case 'reviewer':
       return reviewerSystemPrompt(config, scope);
     case 'persona':

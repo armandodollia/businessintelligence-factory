@@ -375,8 +375,8 @@ async function partA(): Promise<PartA> {
 
     // --- system prompts per role ---
     const sp: Record<string, string> = {
-      worker: workerSystemPrompt(config, 'worker', false, 'news_scan'),
-      synthesizer: workerSystemPrompt(config, 'synthesizer', false, 'synthesize_recommendations'),
+      worker: workerSystemPrompt(config, 'worker', { needsBrowser: false }, 'news_scan'),
+      synthesizer: workerSystemPrompt(config, 'synthesizer', { needsBrowser: false }, 'synthesize_recommendations'),
       orchestrator: loadPrompt('orchestrator').text,
       interviewer: loadPrompt('interviewer').text,
       reviewer: reviewerSystemPrompt(config, undefined, 'news_scan'),
@@ -402,7 +402,7 @@ async function partA(): Promise<PartA> {
     const perType: Record<string, { prompt: number; full: number; needed: number }> = {};
     for (const type of TASK_TYPES) {
       const role = roleForTask({ type });
-      const prompt = workerSystemPrompt(config, role, false, type).length;
+      const prompt = workerSystemPrompt(config, role, { needsBrowser: false }, type).length;
       const list = role === 'synthesizer' ? synthList : workerList;
       const need = NEEDS[type];
       const needed = sum(need.tools.map((t) => byName.get(t) ?? 0));
@@ -867,7 +867,7 @@ async function researchRuns(): Promise<RunMeasure[]> {
       const task = seedTask(store, `ws_research_${i}`, 'news_scan', researchBrief(page), true, page.subject);
       const m = await realRun(s, {
         label: `research ${page.label}`, provider: 'claude', role: 'worker', needsBrowser: true, workspaceId: task.workspaceId, taskId: task.id,
-        systemPrompt: workerSystemPrompt(config, 'worker', true, 'news_scan'), prompt: workPrompt({ store, config }, task),
+        systemPrompt: workerSystemPrompt(config, 'worker', { needsBrowser: true }, 'news_scan'), prompt: workPrompt({ store, config }, task),
       });
       out.push(m);
       // The reviewer of the first task, on what the worker saved (the real review prompt).
@@ -900,7 +900,7 @@ async function workerRun(): Promise<RunMeasure> {
     const task = seedTask(store, 'ws_worker', 'news_scan', brief, false, 'Northwind Widgets');
     return await realRun(s, {
       label: 'worker without browser (local page)', provider: 'claude', role: 'worker', needsBrowser: false, workspaceId: task.workspaceId, taskId: task.id,
-      systemPrompt: workerSystemPrompt(config, 'worker', false, 'news_scan'), prompt: workPrompt({ store, config }, task),
+      systemPrompt: workerSystemPrompt(config, 'worker', { needsBrowser: false }, 'news_scan'), prompt: workPrompt({ store, config }, task),
     });
   } finally {
     await stopServer(s);

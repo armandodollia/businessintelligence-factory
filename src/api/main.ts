@@ -9,6 +9,8 @@ import type { BifConfig } from '../core/config/schema.js';
 import { EventBus } from '../core/events.js';
 import { ArtifactStore } from '../core/evidence/artifacts.js';
 import { browserStartupWarnings } from '../core/harness/browser.js';
+import { SOCIAL_STATUS_TEXT, type SocialReadiness } from '../core/harness/social/run.js';
+import { socialSettings } from '../core/harness/social/settings.js';
 import { Supervisor, type SupervisorDeps } from '../core/harness/supervisor.js';
 import { TokenRegistry } from '../core/harness/tokens.js';
 import { createToolHandlers, type HandleTool } from '../core/harness/tools/handlers.js';
@@ -219,6 +221,21 @@ export type Booted = {
 };
 
 /**
+ * Social browsing is on: warns the owner when their Chrome cannot be used, with the Browser MCP server's own words (the
+ * pairing code to check, for one). Asked in the background through the supervisor's shared check, so the start does not
+ * wait for it and a shutdown cancels it. Social tasks then run without it and record their social part as not covered.
+ */
+export async function warnIfSocialUnavailable(ask: () => Promise<SocialReadiness>): Promise<void> {
+  const readiness = await ask();
+  if (!readiness.ready && readiness.status !== 'off') {
+    console.warn(
+      `[bif] warning: browser.social is on but the owner's Chrome cannot be used through Browser MCP (${SOCIAL_STATUS_TEXT[readiness.status]}: ` +
+        `${readiness.detail}). Social tasks run without it and record their social part as not covered.`,
+    );
+  }
+}
+
+/**
  * Boots the local server: config → store → harness → app (API + MCP + web) → listen on
  * 127.0.0.1:<port> → `resumeInterrupted` (continues in the background) → scheduler.
  */
@@ -226,6 +243,7 @@ export async function boot(opts: BootOptions = {}): Promise<Booted> {
   const runtime = createRuntime(opts);
   for (const w of browserStartupWarnings(runtime.config)) console.warn(`[bif] warning: ${w}`);
   for (const w of configWarnings(runtime.config)) console.warn(`[bif] warning: ${w}`); // stakeholder personas: offline providers
+  if (socialSettings(runtime.config).enabled) void warnIfSocialUnavailable(() => runtime.research.supervisor.socialReadiness());
   const server = await new Promise<ServerType>((ok, fail) => {
     const s = serve({ fetch: runtime.app.fetch, port: runtime.port, hostname: '127.0.0.1' }, () => ok(s));
     s.once('error', fail);

@@ -5,6 +5,7 @@ import { defaultConfig, type BifConfig } from '../../../src/core/config/schema.j
 import { EventBus, type BusEvent } from '../../../src/core/events.js';
 import { ArtifactStore } from '../../../src/core/evidence/artifacts.js';
 import type { FakeScript, ToolClient } from '../../../src/core/harness/adapter.js';
+import type { SocialReadinessCheck } from '../../../src/core/harness/social/run.js';
 import { Supervisor } from '../../../src/core/harness/supervisor.js';
 import { TokenRegistry } from '../../../src/core/harness/tokens.js';
 import { createToolHandlers, type ExtraToolHandler, type ToolHandlerDeps } from '../../../src/core/harness/tools/handlers.js';
@@ -24,6 +25,8 @@ export type SetupOptions = {
   config?: (c: BifConfig) => void;
   extraHandlers?: (deps: Omit<ToolHandlerDeps, 'extraHandlers'>) => Partial<Record<ToolName, ExtraToolHandler>>;
   pick?: Picker;
+  /** Whether the owner's Chrome is connected, asked by social runs; default the real check (`checkSocialReadiness`). */
+  socialReadiness?: SocialReadinessCheck;
 };
 
 export function researchSetup(opened: Store[], opts: SetupOptions = {}) {
@@ -44,6 +47,7 @@ export function researchSetup(opened: Store[], opts: SetupOptions = {}) {
   const supervisor = new Supervisor({
     store, config, tokens, events, handle, dataDir: dir, mcpBaseUrl: 'http://127.0.0.1:4317',
     backoff: { baseMs: 5, maxMs: 20, maxAttempts: 3 }, killGraceMs: 100,
+    ...(opts.socialReadiness ? { socialReadiness: opts.socialReadiness } : {}),
   });
   const requests: AgentRequest[] = [];
   const state = { pick: opts.pick ?? ((() => undefined) as Picker) };

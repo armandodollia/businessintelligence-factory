@@ -231,7 +231,7 @@ describe('user ruling: a wide view of the whole company (KS-5 addition)', () => 
     for (const role of ['synthesizer', 'worker'] as const) expect(synthesisBriefing(env, { workspaceId: 'ws_c', role }).section).toContain(TREE_WIDE_CAUSES);
     expect(orchestratorBriefing(env, { workspaceId: 'ws_c', phase: 'synthesis' }).section).toContain(TREE_WIDE_CAUSES);
     for (const name of ['synthesizer', 'hypotheses']) expect(promptTemplate(name)).toMatch(/search the WHOLE\s+business tree\s+\(`search` with `scope: "tree"`\)/);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'symptom_hypotheses')).toContain('`scope: "tree"`');
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'symptom_hypotheses')).toContain('`scope: "tree"`');
     expect(workerSystemPrompt(t.config, 'synthesizer')).toContain('`scope: "tree"`');
   });
 });

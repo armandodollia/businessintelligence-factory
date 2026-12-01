@@ -57,6 +57,18 @@ describe('removeClaudeRunLeftovers', () => {
     expect(existsSync(w.cwd)).toBe(true);
   });
 
+  it("removes the run's folder of MCP server logs in Claude Code's cache, and nothing else there (opus)", () => {
+    const w = world();
+    const cacheRoot = join(w.base, 'cache', 'claude-cli-nodejs');
+    mkdirSync(join(cacheRoot, w.name, 'mcp-logs-social'), { recursive: true });
+    writeFileSync(join(cacheRoot, w.name, 'mcp-logs-social', 'log.jsonl'), 'proxy stderr');
+    mkdirSync(join(cacheRoot, '-Users-someone-code-app', 'mcp-logs-x'), { recursive: true });
+    const removed = removeClaudeRunLeftovers({ cwd: w.cwd, sessionIds: [SID] }, { configDir: w.configDir, tmpRoot: w.tmpRoot, cacheRoot });
+    expect(removed).toContain(join(cacheRoot, w.name));
+    expect(existsSync(join(cacheRoot, w.name))).toBe(false);
+    expect(existsSync(join(cacheRoot, '-Users-someone-code-app', 'mcp-logs-x'))).toBe(true);
+  });
+
   it('is safe to call again, and when nothing was left (or the folders do not exist)', () => {
     const w = world();
     removeClaudeRunLeftovers({ cwd: w.cwd, sessionIds: [SID] }, { configDir: w.configDir, tmpRoot: w.tmpRoot });
@@ -111,9 +123,19 @@ describe('removeClaudeRunLeftovers', () => {
 
 describe('claudeFolders', () => {
   it('CLAUDE_CONFIG_DIR, else ~/.claude; the temp root is <CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>, none without a uid (Windows)', () => {
-    expect(claudeFolders({}, '/home/u', 501)).toEqual({ configDir: join('/home/u', '.claude'), tmpRoot: join('/tmp', 'claude-501') });
-    expect(claudeFolders({ CLAUDE_CONFIG_DIR: '/x/cfg', CLAUDE_CODE_TMPDIR: '/x/tmp' }, '/home/u', 7)).toEqual({ configDir: '/x/cfg', tmpRoot: join('/x/tmp', 'claude-7') });
-    expect(claudeFolders({}, 'C:\\Users\\me', null)).toEqual({ configDir: join('C:\\Users\\me', '.claude') });
+    const linuxCache = join('/home/u', '.cache', 'claude-cli-nodejs');
+    expect(claudeFolders({}, '/home/u', 501, 'linux')).toEqual({ configDir: join('/home/u', '.claude'), tmpRoot: join('/tmp', 'claude-501'), cacheRoot: linuxCache });
+    expect(claudeFolders({ CLAUDE_CONFIG_DIR: '/x/cfg', CLAUDE_CODE_TMPDIR: '/x/tmp' }, '/home/u', 7, 'linux')).toEqual({
+      configDir: '/x/cfg', tmpRoot: join('/x/tmp', 'claude-7'), cacheRoot: linuxCache,
+    });
+    expect(claudeFolders({}, 'C:\\Users\\me', null, 'win32')).toEqual({
+      configDir: join('C:\\Users\\me', '.claude'), cacheRoot: join('C:\\Users\\me', 'AppData', 'Local', 'claude-cli-nodejs', 'Cache'),
+    });
+  });
+
+  it("the cache root is the platform's cache folder of claude-cli: Library/Caches on macOS, XDG_CACHE_HOME elsewhere", () => {
+    expect(claudeFolders({}, '/Users/u', 501, 'darwin').cacheRoot).toBe(join('/Users/u', 'Library', 'Caches', 'claude-cli-nodejs'));
+    expect(claudeFolders({ XDG_CACHE_HOME: '/x/cache' }, '/home/u', 501, 'linux').cacheRoot).toBe(join('/x/cache', 'claude-cli-nodejs'));
   });
 });
 

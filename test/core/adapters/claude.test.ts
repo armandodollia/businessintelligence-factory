@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { RunEvent, SpawnSpec } from '../../../src/core/harness/adapter.js';
 import {
-  builtinToolChange, CLAUDE_EXPECTED_TOOLS, CLAUDE_OFFERED_TOOLS, CLAUDE_OFFLINE_TOOLS, CLAUDE_REMOVED_TOOLS, ClaudeAdapter,
+  builtinToolChange, CLAUDE_EXPECTED_TOOLS, CLAUDE_OFFERED_TOOLS, CLAUDE_OFFLINE_TOOLS, CLAUDE_REMOVED_TOOLS, CLAUDE_SOCIAL_TOOLS, ClaudeAdapter,
 } from '../../../src/core/harness/adapters/claude.js';
 import { cliNotices } from '../../../src/core/harness/cliNotices.js';
 
@@ -118,6 +118,40 @@ describe('ClaudeAdapter', () => {
     for (const s of [spec, { ...spec, offline: true }]) {
       expect(new ClaudeAdapter().buildCommand(s).args).toContain('--no-session-persistence');
     }
+  });
+
+  it("--no-chrome on every run: no run drives the person's Chrome through Claude Code's own extension", () => {
+    expect(new ClaudeAdapter().buildCommand(spec).args).toContain('--no-chrome');
+    expect(new ClaudeAdapter().buildCommand({ ...spec, offline: true }).args).toContain('--no-chrome');
+  });
+
+  it('a social run (ownerSession) is offered only ToolSearch (an allowlist, no Read), with a longer MCP start-up', () => {
+    const plain = new ClaudeAdapter().buildCommand(spec);
+    expect(plain.args).not.toContain('--tools');
+    expect(plain.env?.MCP_TIMEOUT).toBeUndefined();
+    const social = new ClaudeAdapter().buildCommand({ ...spec, ownerSession: true });
+    expect(social.args[social.args.indexOf('--tools') + 1]).toBe(CLAUDE_SOCIAL_TOOLS);
+    // No Read: it would send any file the owner can read to the model (sol).
+    expect(CLAUDE_SOCIAL_TOOLS).toBe('ToolSearch');
+    expect(social.env?.MCP_TIMEOUT).toBe('60000');
+  });
+
+  it('a social run does not report its missing built-ins as a Claude Code change (sol, gemini)', () => {
+    const before = cliNotices().length;
+    const a = new ClaudeAdapter();
+    a.buildCommand({ ...spec, ownerSession: true });
+    a.parseLine(JSON.stringify({ type: 'system', subtype: 'init', tools: ['ToolSearch', 'mcp__social__browser'], agents: [], claude_code_version: '9.9.9-social' }));
+    expect(cliNotices().slice(before).join(' ')).not.toContain('9.9.9-social');
+  });
+
+  it('while social browsing is on, every run is denied WebFetch for the social sites and their subdomains', () => {
+    const args = new ClaudeAdapter().buildCommand({ ...spec, socialSites: ['reddit.com', 'mu-43.com'] }).args;
+    expect(args[args.indexOf('--disallowedTools') + 1]!.split(',')).toEqual(expect.arrayContaining([
+      'WebFetch(domain:reddit.com)', 'WebFetch(domain:*.reddit.com)', 'WebFetch(domain:mu-43.com)', 'WebFetch(domain:*.mu-43.com)',
+    ]));
+    // Offline runs too (their --tools "" already offers no WebFetch).
+    const offline = new ClaudeAdapter().buildCommand({ ...spec, offline: true, socialSites: ['reddit.com'] }).args;
+    expect(offline[offline.indexOf('--disallowedTools') + 1]).toBe('WebFetch(domain:reddit.com),WebFetch(domain:*.reddit.com)');
   });
 
   it('session id: --session-id <uuid> when the run has one (its leftovers are found by it); none otherwise', () => {

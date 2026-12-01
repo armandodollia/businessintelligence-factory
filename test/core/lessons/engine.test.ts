@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 const workerPrompt = (t: ReturnType<typeof lessonsSetup>, ws: string) =>
-  workerSystemPrompt(t.config, 'worker', false, 'news_scan', calibrationScope(t.store, t.dir, ws));
+  workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan', calibrationScope(t.store, t.dir, ws));
 
 /** `n` tasks in `ws`, the first `hits` with a substantive review issue. */
 function tasks(t: ReturnType<typeof lessonsSetup>, ws: string, n: number, hits: number, text = 'the figure has no source') {

@@ -13,7 +13,10 @@ import {
   browserStartupWarnings,
   effectiveMaxBrowserRuns,
   SharedBrowser,
+  socialBlockedOrigins,
+  browserMcpServers,
   withheldBrowserTools,
+  withSocialSitesBlocked,
 } from '../../src/core/harness/browser.js';
 import { Supervisor } from '../../src/core/harness/supervisor.js';
 import { TokenRegistry } from '../../src/core/harness/tokens.js';
@@ -120,6 +123,58 @@ describe('browser config', () => {
     const t3 = structuredClone(defaultConfig);
     t3.browser.backend = 't3';
     expect(withheldBrowserTools(t3)).toEqual({});
+  });
+});
+
+describe('the research browser refuses the social sites (browser.social)', () => {
+  const social = (c: BifConfig, on = true) => {
+    c.browser.social = { enabled: on, sites: ['reddit.com', 'mu-43.com'] };
+    return c;
+  };
+  const playwright = ['-y', '@playwright/mcp@0.0.85', '--port', '{{port}}'];
+
+  it('blocks each social site and its subdomains while social browsing is on, nothing while it is off', () => {
+    expect(socialBlockedOrigins(social(structuredClone(defaultConfig)))).toEqual(['reddit.com', '*.reddit.com', 'mu-43.com', '*.mu-43.com']);
+    expect(socialBlockedOrigins(social(structuredClone(defaultConfig), false))).toEqual([]);
+    expect(socialBlockedOrigins(defaultConfig)).toEqual([]);
+    expect(withSocialSitesBlocked(playwright, defaultConfig)).toEqual(playwright);
+  });
+
+  it('adds --blocked-origins to a Playwright MCP, or merges into the one it has; another server is left alone', () => {
+    const cfg = social(structuredClone(defaultConfig));
+    expect(withSocialSitesBlocked(playwright, cfg)).toEqual([...playwright, '--blocked-origins', 'reddit.com;*.reddit.com;mu-43.com;*.mu-43.com']);
+    expect(withSocialSitesBlocked([...playwright, '--blocked-origins', 'ads.example'], cfg)).toEqual([
+      ...playwright, '--blocked-origins', 'ads.example;reddit.com;*.reddit.com;mu-43.com;*.mu-43.com',
+    ]);
+    expect(withSocialSitesBlocked(['my-browser-server', '--port', '1'], cfg)).toEqual(['my-browser-server', '--port', '1']);
+  });
+
+  it('per_run servers get it too', () => {
+    const cfg = social(structuredClone(defaultConfig));
+    cfg.browser.mode = 'per_run';
+    cfg.browser.mcpServers = { playwright: { command: 'npx', args: ['@playwright/mcp@0.0.85', '--user-data-dir', '{{profileDir}}'] } };
+    const servers = browserMcpServers(cfg) as { playwright: { args: string[] } };
+    expect(servers.playwright.args.slice(-2)).toEqual(['--blocked-origins', 'reddit.com;*.reddit.com;mu-43.com;*.mu-43.com']);
+  });
+
+  it('the shared server starts with the social sites blocked', async () => {
+    const { cfg, dir, log } = fakeShared(['--package', '@playwright/mcp@0.0.85']);
+    social(cfg);
+    const browser = new SharedBrowser({ config: cfg, dataDir: join(dir, 'data'), startTimeoutMs: 10_000 });
+    cleanup.push(() => browser.close());
+    await browser.ensure();
+    const [first] = launches(log);
+    expect(first!.args[first!.args.indexOf('--blocked-origins') + 1]).toBe('reddit.com;*.reddit.com;mu-43.com;*.mu-43.com');
+  });
+
+  it('warns at start-up when the research browser cannot refuse them (t3 backend, another server)', () => {
+    const t3 = social(structuredClone(defaultConfig));
+    t3.browser.backend = 't3';
+    expect(browserStartupWarnings(t3)).toEqual([expect.stringMatching(/browser\.social is on, but the research browser .* cannot refuse the social sites/)]);
+    const other = social(structuredClone(defaultConfig));
+    other.browser.shared = { command: 'my-browser', args: [], port: 0, path: '/mcp' };
+    expect(browserStartupWarnings(other)).toHaveLength(1);
+    expect(browserStartupWarnings(social(structuredClone(defaultConfig)))).toEqual([]);
   });
 });
 

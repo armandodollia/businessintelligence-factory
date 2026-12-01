@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { BifConfig } from '../config/schema.js';
@@ -19,6 +19,12 @@ import { runCwdOf, runDirOf } from './paths.js';
 import { priorAttemptSection } from './priorAttempt.js';
 import { childEnv, commandFor, killTreeNow, linkLogin, signalTree, startTimeOf, stopTree, syncLoginBack, type Launch } from './platform.js';
 import { Semaphore } from './semaphore.js';
+import { socialUnavailableNote } from './social/prompt.js';
+import {
+  finishSocialRun, markOwnerSession, SOCIAL_SERVER_NAME, SOCIAL_STATUS_TEXT, socialHeartbeatPath, socialServer, SocialReadinessProbe,
+  type SocialReadiness, type SocialReadinessCheck,
+} from './social/run.js';
+import { socialSettings } from './social/settings.js';
 import type { RunContext, TokenRegistry } from './tokens.js';
 import type { HandleTool } from './tools/handlers.js';
 import type { ToolName } from './tools/registry.js';
@@ -45,6 +51,10 @@ export type SupervisorDeps = {
   killGraceMs?: number;
   /** Shared browser server (`browser.mode: 'shared'`); default: one owned by this supervisor. */
   browser?: SharedBrowser;
+  /** Whether the owner's Chrome is connected, asked before each social run; default `checkSocialReadiness`. */
+  socialReadiness?: SocialReadinessCheck;
+  /** How often a social run looks at its proxy's heartbeat to keep the idle watchdog quiet (ms); default 5000. */
+  socialHeartbeatMs?: number;
 };
 
 export type RunOptions = {
@@ -52,6 +62,14 @@ export type RunOptions = {
   prompt: string;
   systemPrompt: string;
   needsBrowser: boolean;
+  /**
+   * Social browsing (`browser.social`): the run reads social sites through the owner's Chrome. It takes a social slot
+   * (`browser.social.maxRuns`) before any other, and, once it holds all its slots, gets the `social` MCP server (the
+   * pacing proxy) when the owner's Chrome is connected and its provider can be locked down (Claude: no shell, file
+   * writes or sub-agents). Otherwise it starts without it, told so in its prompt, and its outcome gives the fixed status
+   * (`RunOutcome.socialUnavailable`); the server's own words go to the server log only.
+   */
+  social?: boolean;
   /**
    * Stakeholder personas (design §6, §16): the agent must not reach the web. Passed to the adapter
    * (`SpawnSpec.offline`), which denies the CLI's web and shell tools; a provider whose adapter cannot
@@ -109,6 +127,8 @@ export type RunOutcome = {
   reason?: string;
   /** Attempts made (> 1 after rate-limit retries). */
   attempts: number;
+  /** A social run that started without the owner's Chrome: why, as a fixed status text (`SOCIAL_STATUS_TEXT`). */
+  socialUnavailable?: string;
 };
 
 /** Thrown by a fake run's `ToolClient.call` when the tool returns an error result. */
@@ -149,6 +169,10 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 export class Supervisor {
   private readonly workers: Semaphore;
   private readonly browsers: Semaphore | null;
+  /** One slot per social run at once (`browser.social.maxRuns`): there is one owner's Chrome. */
+  private readonly socials: Semaphore;
+  /** The readiness checks of social runs (shared while one is in flight, cancelled by the shutdown). */
+  private readonly socialProbe: SocialReadinessProbe;
   private readonly backoff: Backoff;
   private readonly killGraceMs: number;
   /** `deps.dataDir` made absolute: CLIs run in their own cwd, so every path we hand them must be absolute. */
@@ -170,6 +194,8 @@ export class Supervisor {
     this.browser = deps.browser ?? new SharedBrowser({ config: deps.config, dataDir: this.dataDir });
     const maxBrowser = effectiveMaxBrowserRuns(deps.config);
     this.browsers = maxBrowser > 0 ? new Semaphore(maxBrowser) : null;
+    this.socials = new Semaphore(socialSettings(deps.config).maxRuns);
+    this.socialProbe = new SocialReadinessProbe(deps.socialReadiness);
     this.backoff = deps.backoff ?? DEFAULT_BACKOFF;
     this.killGraceMs = deps.killGraceMs ?? 5000;
   }
@@ -181,13 +207,15 @@ export class Supervisor {
    */
   stopRuns(): Promise<void> {
     this.closed = true;
-    this.stopping ??= Promise.all(
-      [...this.live].map(async ([id, r]) => {
+    // A readiness check in flight (a run about to start, the start-up warning) is cancelled with its Browser MCP server.
+    this.stopping ??= Promise.all([
+      this.socialProbe.close(),
+      ...[...this.live].map(async ([id, r]) => {
         await stopTree(r.pid, this.killGraceMs, r.startedAt);
         r.removeLeftovers();
         this.live.delete(id);
       }),
-    ).then(() => undefined);
+    ]).then(() => undefined);
     return this.stopping;
   }
 
@@ -197,6 +225,7 @@ export class Supervisor {
    */
   killRunsNow(): void {
     this.closed = true;
+    this.socialProbe.abort();
     for (const r of this.live.values()) {
       try {
         killTreeNow(r.pid, r.startedAt);
@@ -259,20 +288,55 @@ export class Supervisor {
     await enforceBudget(this.deps, pipelineId ? { workspaceId: opts.ctx.workspaceId, pipelineId } : { workspaceId: opts.ctx.workspaceId }, opts.signal);
     const releases: Array<() => void> = [];
     try {
-      // The browser slot first: a run waiting for one holds no worker slot, so reviews and runs without the
-      // browser are not queued behind it. Every run takes its slots in this one order, so none can deadlock.
+      // The scarcest slot first (social, then browser, then worker): a run waiting for one holds none of the others,
+      // so runs that need less are not queued behind it. Every run takes its slots in this one order, so none can deadlock.
+      const releaseSocial = opts.social ? await this.socials.acquire(opts.signal) : undefined;
+      if (releaseSocial) releases.push(releaseSocial);
       if (opts.needsBrowser) releases.push(await this.browsers!.acquire(opts.signal));
       if (LIMITED_ROLES.has(opts.ctx.role)) releases.push(await this.workers.acquire(opts.signal));
       if (opts.signal?.aborted) throw new AbortError('run cancelled before start');
+      // Asked once the run holds every slot, right before it starts, so the answer is not stale.
+      let run = opts;
+      let socialUnavailable: string | undefined;
+      if (releaseSocial) {
+        const unavailable = await this.socialUnavailable(opts);
+        // Shut down or cancelled while it asked: it does not start, and nothing is said about the Chrome.
+        if (this.closed) return await this.halt();
+        if (opts.signal?.aborted) throw new AbortError('run cancelled before start');
+        if (unavailable) {
+          // Started without the owner's Chrome: it holds no social slot (a release is idempotent), and its prompt says so.
+          releaseSocial();
+          socialUnavailable = SOCIAL_STATUS_TEXT[unavailable.status];
+          console.warn(`[bif] social run of task ${opts.ctx.taskId ?? '-'} starts without the owner's Chrome (${socialUnavailable}): ${unavailable.detail}`);
+          run = { ...opts, social: false, prompt: `${opts.prompt}\n\n${socialUnavailableNote(socialUnavailable)}` };
+        }
+      }
       // Shut down while this run waited for its turn: it does not start.
       if (this.closed) return await this.halt();
       // What the run's start depends on may have changed while it waited (`mayStart`).
-      const refused = opts.mayStart?.();
+      const refused = run.mayStart?.();
       if (refused !== undefined) throw new RunRefusedError(refused);
-      return await this.execute(opts);
+      const outcome = await this.execute(run);
+      return socialUnavailable === undefined ? outcome : { ...outcome, socialUnavailable };
     } finally {
       for (const r of releases.reverse()) r();
     }
+  }
+
+  /** Why a social run cannot use the owner's Chrome now, or undefined when it can. */
+  private async socialUnavailable(opts: RunOptions): Promise<Extract<SocialReadiness, { ready: false }> | undefined> {
+    if (!socialSettings(this.deps.config).enabled) return { ready: false, status: 'off', detail: 'browser.social.enabled is false' };
+    const provider = opts.ctx.model.provider;
+    if (!opts.fake && !getAdapter(provider).ownerSession) {
+      return { ready: false, status: 'needs_claude', detail: `provider '${provider}' cannot be locked down for a social run` };
+    }
+    const readiness = await this.socialReadiness(opts.signal);
+    return readiness.ready ? undefined : readiness;
+  }
+
+  /** Whether the owner's Chrome is connected now (one check shared by concurrent callers; the start-up warning asks too). */
+  socialReadiness(signal?: AbortSignal): Promise<SocialReadiness> {
+    return this.socialProbe.ask(signal);
   }
 
   private async execute(opts: RunOptions): Promise<RunOutcome> {
@@ -307,6 +371,7 @@ export class Supervisor {
         events.emit(bus);
       }
       tokens.revoke(token);
+      if (opts.social && !opts.fake) this.finishSocial(ctx);
       try {
         store.agentRuns.update(ctx.agentRunId, {
           status: 'failed', exitCode: 1, endedAt: new Date().toISOString(), attempts: Math.max(attempt, 1), failureReason: message,
@@ -343,6 +408,8 @@ export class Supervisor {
     if (meta.taskType !== undefined) runPatch.taskType = meta.taskType;
     if (Object.keys(runPatch).length) store.agentRuns.update(ctx.agentRunId, runPatch);
     recordRunPrompt(store, ctx.role, ctx.promptVersion, opts.systemPrompt);
+    // From here the run can read through the owner's session: private until its log says it never did (`finishSocialRun`).
+    if (opts.social) markOwnerSession(store, ctx.agentRunId, true);
     opts.beforeStart?.(ctx); // KS-4: prompt-context reads logged before the run starts
     writeFileSync(join(runDir, 'prompt.md'), promptMarkdown(ctx, opts.systemPrompt, opts.prompt, 1));
     const scope = this.scopeOf(opts);
@@ -417,6 +484,8 @@ export class Supervisor {
       if (opts.signal?.aborted) break;
     }
 
+    // What the social proxy judged in every attempt, as policy events, and whether the owner's session served a page.
+    if (opts.social && !opts.fake) this.finishSocial(ctx);
     const status: AgentRun['status'] = result.exitCode === 0 ? 'done' : 'failed';
     tokens.revoke(token);
     const endPatch: Partial<AgentRun> = { status, exitCode: result.exitCode, endedAt: new Date().toISOString(), attempts: attempt };
@@ -426,6 +495,23 @@ export class Supervisor {
     const outcome: RunOutcome = { agentRunId: ctx.agentRunId, exitCode: result.exitCode, events: all, status, attempts: attempt };
     if (result.reason !== undefined) outcome.reason = result.reason;
     return outcome;
+  }
+
+  /**
+   * Crash recovery (`resumeInterrupted`): records what the social proxy of `run`, left `running` by a process that is
+   * gone, judged, and settles whether the owner's session served it (`finishSocialRun`; nothing for a run without a log).
+   */
+  recoverSocialRun(run: Pick<AgentRun, 'id' | 'workspaceId' | 'taskId' | 'role'>): void {
+    this.finishSocial({ agentRunId: run.id, workspaceId: run.workspaceId, role: run.role, ...(run.taskId !== undefined ? { taskId: run.taskId } : {}) });
+  }
+
+  /** `finishSocialRun` of a run, logged and never thrown. */
+  private finishSocial(ctx: Pick<RunContext, 'agentRunId' | 'workspaceId' | 'taskId' | 'role'>): void {
+    try {
+      finishSocialRun(this.deps.store, ctx, runDirOf(this.dataDir, ctx.workspaceId, ctx.agentRunId));
+    } catch (err) {
+      console.warn(`[bif] could not record the social actions of run ${ctx.agentRunId}: ${(err as Error).message}`);
+    }
   }
 
   /** Learning loop WP-B: research run / pipeline a run counts against (usage rows, budgets). */
@@ -567,7 +653,11 @@ export class Supervisor {
     const provider = ctx.model.provider;
     const adapter = getAdapter(provider, config.providers[provider].command);
     const base = mcpBaseUrl.replace(/\/+$/, '');
-    const browser = opts.needsBrowser && !opts.offline;
+    const settings = socialSettings(config);
+    const social = opts.social && !opts.offline ? socialServer(settings, runDir) : undefined;
+    // A social run never gets the research browser: a page's script there could reach the Browser MCP daemon on
+    // 127.0.0.1 with the token its home folder holds, around the proxy.
+    const browser = opts.needsBrowser && !opts.offline && !social;
     const withheld = browser ? withheldBrowserTools(config) : {};
     const spec = {
       prompt: opts.prompt,
@@ -575,7 +665,12 @@ export class Supervisor {
       model: ctx.model.model,
       mcpUrl: `${base}/mcp/${token}`,
       mcpBearer: { url: `${base}/mcp`, token },
-      extraMcpServers: browser ? await browserServersFor(config, this.browser) : {},
+      extraMcpServers: {
+        ...(browser ? await browserServersFor(config, this.browser) : {}),
+        ...(social ? { [SOCIAL_SERVER_NAME]: social.server } : {}),
+      },
+      ...(social ? { ownerSession: true as const } : {}),
+      ...(settings.enabled ? { socialSites: [...settings.sites] } : {}),
       ...(Object.keys(withheld).length ? { withheldTools: withheld } : {}),
       cwd,
       sessionId: cliSessionId(ctx.agentRunId, attempt),
@@ -586,7 +681,7 @@ export class Supervisor {
     // Shut down while the run waited for its browser: no CLI is started any more.
     if (this.closed) return this.halt();
     const built = adapter.buildCommand(spec);
-    for (const f of built.files) {
+    for (const f of [...built.files, ...(social?.files ?? [])]) {
       mkdirSync(dirname(f.path), { recursive: true });
       writeFileSync(f.path, f.content);
     }
@@ -651,6 +746,21 @@ export class Supervisor {
       };
 
       const dog = this.watchdog(ctx, () => kill(`idle timeout: no output for ${config.limits.idleTimeoutMs} ms`));
+      // A paced call of the social proxy can outlast the idle timeout with no output: its heartbeat counts as activity.
+      let heartbeatSeen = 0;
+      const heartbeat = social
+        ? setInterval(() => {
+            try {
+              const at = statSync(socialHeartbeatPath(runDir)).mtimeMs;
+              if (at > heartbeatSeen) {
+                heartbeatSeen = at;
+                dog.touch();
+              }
+            } catch {
+              // no call yet
+            }
+          }, this.deps.socialHeartbeatMs ?? 5000)
+        : undefined;
       const onAbort = () => kill('aborted');
       opts.signal?.addEventListener('abort', onAbort, { once: true });
       if (opts.signal?.aborted) onAbort();
@@ -663,6 +773,7 @@ export class Supervisor {
         if (settled) return;
         settled = true;
         dog.stop();
+        clearInterval(heartbeat);
         if (killTimer) clearTimeout(killTimer);
         opts.signal?.removeEventListener('abort', onAbort);
         out.close();

@@ -26,6 +26,10 @@ flowchart LR
     CLI["Claude Code, Codex, OpenCode"]
   end
   RB["Research browser - shared Playwright MCP server"]
+  subgraph Owner["Your Chrome"]
+    BMCP["Browser MCP extension"]
+  end
+  SP["Social pacing proxy - per social run"]
   Web -->|"JSON over HTTP"| API
   API --> Research
   API --> Store
@@ -37,6 +41,8 @@ flowchart LR
   MCP --> Store
   CLI -->|"browser tools"| RB
   Sup -->|"starts once, on first need"| RB
+  CLI -->|"social browser tool, social runs only"| SP
+  SP -->|"one checked, paced command at a time, no input events"| BMCP
 ```
 
 | Part | Code | What it does |
@@ -51,6 +57,7 @@ flowchart LR
 | Store | `src/core/store/`, `src/core/evidence/`, `src/core/knowledge/` | SQLite schema and repos, content-addressed files, text extraction |
 | Scheduler | `src/core/scheduler/` | cron jobs: scheduled pipelines, the weekly retro, audit schedules |
 | Research browser | `src/core/harness/browser.ts` | the shared browser MCP server (see [setup.md](setup.md#research-browser-profile)) |
+| Social browsing | `src/core/harness/social/` | social runs on your own Chrome: the pacing proxy, its config and log, the readiness check, the prompt section compiled from the social-browsing skill (see [setup.md](setup.md#social-browsing-your-own-chrome)) |
 
 ## How an agent run works
 
@@ -62,7 +69,7 @@ sequenceDiagram
   participant M as MCP endpoint
   participant D as Store
   R->>S: run role, model, prompt, needs browser
-  S->>S: check budget, wait for a browser slot (if needed), then a worker slot
+  S->>S: check budget, wait for a social slot, then a browser slot (if needed), then a worker slot
   S->>D: agent run row, run token, prompt logged
   S->>C: spawn in run directory with bif MCP server and token
   loop until the CLI exits
@@ -87,7 +94,15 @@ sequenceDiagram
 - **Concurrency.** Runs of the roles worker, reviewer, persona and synthesizer count against
   `limits.maxParallelWorkers`. Browser-using runs also take a slot of `limits.maxBrowserRuns`, and
   take it first: a run waiting for the browser holds no worker slot, so reviews and runs without the
-  browser start while it waits.
+  browser start while it waits. Social runs take a slot of `browser.social.maxRuns` before either, by
+  the same rule; once they hold every slot they check that your Chrome is connected, and if it is not
+  they give that slot back and start without your Chrome.
+- **Social runs.** A worker run of a task with `needs_social` (on Claude only, with no shell, file writes
+  or sub-agents) gets the `social` MCP server, BIF's proxy in front of the Browser MCP server: it sends no
+  input to the page, opens only checked addresses of the social sites, checks where the page went, drops
+  your own areas from snapshots and paces every line. A run that read through your session is
+  upload-exposed (`agent_runs.owner_session`, migration 53), so the export's exposure rule keeps it, its
+  task's outputs and what cites them out of the default export.
 - **Failures.** A run with no output for `limits.idleTimeoutMs` is killed. A rate-limited run is
   retried with back-off (base 30 seconds, at most 15 minutes, at most 6 attempts), holding its slot.
 - **Offline runs.** Some runs must not reach the web (own-stakeholder reads, combine and learning

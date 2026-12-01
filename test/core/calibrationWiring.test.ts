@@ -170,14 +170,14 @@ describe('calibration reaches loaded prompts', () => {
 
   it('synthesizer: worker system prompt gets calibration/synthesizer.md (not the worker one) and runs record a new version', async () => {
     const t = setup();
-    const base = workerSystemPrompt(t.config, 'synthesizer', false, undefined, scopeOf(t));
+    const base = workerSystemPrompt(t.config, 'synthesizer', { needsBrowser: false }, undefined, scopeOf(t));
     applyPromptPatch({ role: 'synthesizer', examples: [], patchText: '## Calibration examples\n\n1. upside: you said 5; the user says 3.' }, scopeOf(t));
     applyPromptPatch({ role: 'worker', examples: [], patchText: '## Calibration examples\n\n1. relevance: WORKER-ONLY.' }, scopeOf(t));
-    const synth = workerSystemPrompt(t.config, 'synthesizer', false, undefined, scopeOf(t));
+    const synth = workerSystemPrompt(t.config, 'synthesizer', { needsBrowser: false }, undefined, scopeOf(t));
     expect(synth).not.toBe(base);
     expect(synth).toContain('you said 5; the user says 3');
     expect(synth).not.toContain('WORKER-ONLY');
-    expect(workerSystemPrompt(t.config, 'worker', false, undefined, scopeOf(t))).toContain('WORKER-ONLY');
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, undefined, scopeOf(t))).toContain('WORKER-ONLY');
 
     // A real synthesize task run records the calibrated prompt's version.
     const task = addTask(t.store, { phase: 'synthesis', type: 'synthesize_recommendations' });
@@ -194,9 +194,9 @@ describe('persona_profile instructions reach workers', () => {
   it('persona_profile and audience_segments tasks get persona_profile.md; others do not', () => {
     const t = setup();
     const marker = promptTemplate('persona_profile').split('\n')[0]!;
-    expect(workerSystemPrompt(t.config, 'worker', false, 'persona_profile')).toContain(marker);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'audience_segments')).toContain(marker);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'news_scan')).not.toContain(marker);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'persona_profile')).toContain(marker);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'audience_segments')).toContain(marker);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan')).not.toContain(marker);
   });
 
   it('review loop passes the task type: a persona_profile task run sees the instructions', async () => {
@@ -225,8 +225,8 @@ describe('calibration isolation per business tree (final review C1)', () => {
 
     const a = calibrationScope(t.store, t.dir, 'ws_a');
     const b = calibrationScope(t.store, t.dir, 'ws_b');
-    expect(workerSystemPrompt(t.config, 'worker', false, undefined, a)).toContain('COMPANY-A-ONLY');
-    expect(workerSystemPrompt(t.config, 'worker', false, undefined, b)).not.toContain('COMPANY-A-ONLY');
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, undefined, a)).toContain('COMPANY-A-ONLY');
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, undefined, b)).not.toContain('COMPANY-A-ONLY');
     expect(reviewerSystemPrompt(t.config, b)).not.toContain('COMPANY-A-ONLY');
     expect(loadPrompt('interviewer', b).text).not.toContain('COMPANY-A-ONLY');
     expect(loadPrompt('interviewer', calibrationScope(t.store, t.dir, 'ws_a_child')).text).toContain('COMPANY-A-ONLY');
@@ -267,10 +267,10 @@ describe('competitor / hypothesis instructions reach workers', () => {
     const t = setup();
     const comp = promptTemplate('competitors').split('\n')[0]!;
     const hyp = promptTemplate('hypotheses').split('\n')[0]!;
-    expect(workerSystemPrompt(t.config, 'worker', false, 'discover_competitors')).toContain(comp);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'flow_walkthrough')).toContain(comp);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'news_scan')).not.toContain(comp);
-    expect(workerSystemPrompt(t.config, 'worker', false, 'symptom_hypotheses')).toContain(hyp);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'discover_competitors')).toContain(comp);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'flow_walkthrough')).toContain(comp);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'news_scan')).not.toContain(comp);
+    expect(workerSystemPrompt(t.config, 'worker', { needsBrowser: false }, 'symptom_hypotheses')).toContain(hyp);
     expect(promptTemplate('competitors')).toContain('save_competitor');
     expect(promptTemplate('hypotheses')).toContain('save_hypothesis');
   });

@@ -53,6 +53,12 @@ export type AgentRequest = {
    */
   offline?: boolean;
   /**
+   * The run reads social sites through the owner's Chrome (`RunOptions.social`): a worker run of a task with
+   * `needsSocial`. When it gets the owner's session it is upload-exposed (`agent_runs.owner_session`), so everything it
+   * judged and its task's outputs stay private.
+   */
+  social?: boolean;
+  /**
    * Stakeholder personas: called with the run's context once its id exists and before the agent
    * starts (after `runTags` and `promptReads`), e.g. to tell a tool handler what the run was asked.
    */
@@ -105,6 +111,7 @@ export async function runAgent(
     needsBrowser: req.needsBrowser,
   };
   if (req.offline) opts.offline = true;
+  if (req.social) opts.social = true;
   if (req.effort !== undefined) opts.effort = req.effort;
   if (req.mayStart) opts.mayStart = req.mayStart;
   if (fake) opts.fake = fake;
