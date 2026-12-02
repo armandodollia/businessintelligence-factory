@@ -15,7 +15,6 @@ export function Schedule({ wsId }: { wsId: string }) {
 
   return (
     <div>
-      <h2>Schedule</h2>
       <p className="muted">Recurring runs while the local server is running; missed runs execute on next start.</p>
       {s.error && <div className="error">{s.error}</div>}
       <table>
@@ -50,7 +49,7 @@ export function Schedule({ wsId }: { wsId: string }) {
         </tbody>
       </table>
 
-      <h3>New schedule</h3>
+      <h2>New schedule</h2>
       <div className="form">
         <label>
           Name <input placeholder="weekly competitor re-walk" value={v.name} onChange={(e) => form.set('name', e.target.value)} />

@@ -11,24 +11,23 @@ export function BusinessMap({ wsId }: { wsId: string }) {
   const decided = map.proposals.filter((p) => p.status !== 'proposed');
   const rollup = map.rollup;
   const tag = (id: string) => (
-    <a className="tag" href={workspaceHref(id)}>
+    <a className="tag" href={workspaceHref(id, 'map')}>
       {map.workspaceName(id)}
     </a>
   );
 
   return (
     <div>
-      <h2>Business map</h2>
       {map.error && <div className="error">{map.error}</div>}
       {map.loading && <div className="muted">loading…</div>}
 
       <section>
-        <h3>Tree</h3>
+        <h2>Tree</h2>
         {map.tree ? <Tree node={map.tree} current={wsId} /> : !map.loading && <p className="muted">No tree.</p>}
       </section>
 
       <section>
-        <h3>Mapping proposals ({proposed.length})</h3>
+        <h2>Mapping proposals ({proposed.length})</h2>
         {proposed.length === 0 && <p className="muted">No open proposals. Run research with the mapping phase to get some.</p>}
         {proposed.map((p) => (
           <ProposalCard
@@ -57,7 +56,7 @@ export function BusinessMap({ wsId }: { wsId: string }) {
 
       {rollup && (
         <section>
-          <h3>Roll-up</h3>
+          <h2>Roll-up</h2>
           {map.crossCutting.length > 0 && (
             <div className="flag">
               <b>Possible company-wide issues</b>
@@ -70,7 +69,7 @@ export function BusinessMap({ wsId }: { wsId: string }) {
               </ul>
             </div>
           )}
-          <h4>Symptoms & strengths</h4>
+          <h3>Symptoms & strengths</h3>
           <table>
             <thead>
               <tr>
@@ -101,7 +100,7 @@ export function BusinessMap({ wsId }: { wsId: string }) {
               ))}
             </tbody>
           </table>
-          <h4>Recommendations</h4>
+          <h3>Recommendations</h3>
           <table>
             <thead>
               <tr>
@@ -135,7 +134,7 @@ function Tree({ node, current }: { node: TreeNode; current: string }) {
   return (
     <ul className="tree">
       <li>
-        <a href={workspaceHref(node.workspace.id)} className={node.workspace.id === current ? 'current' : ''}>
+        <a href={workspaceHref(node.workspace.id, 'map')} className={node.workspace.id === current ? 'current' : ''}>
           {workspaceLabel(node.workspace)}
         </a>
         {node.children.map((c) => (

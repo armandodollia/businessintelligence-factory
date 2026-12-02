@@ -10,7 +10,7 @@ Code: `src/core/userPersona/`. Settings: [configuration.md](configuration.md#use
 ## One per person per business
 
 Each person who acts in a business tree has their own picture of that tree. Trees never share one,
-and the You page shows and decides only your own. Today the person is the configured user
+and the About you page shows and decides only your own. Today the person is the configured user
 (`user.id`), and the retro learns only for that person: actions recorded under another id (for
 example before `user.id` was set) are not learned from. The feedback log, run logs and stored prompts
 of a business are not separated by person. The picture never holds your user id, name or email
@@ -36,7 +36,7 @@ from uploaded documents.
 
 Nothing changes while you work. At each retro BIF counts your actions since its last finished
 learning run (at most `windowDays` old). It looks at them only when there are at least 12 actions on
-at least 6 different things; otherwise the You page says what is missing ("7 of 12 actions", "4 of 6
+at least 6 different things; otherwise the About you page says what is missing ("7 of 12 actions", "4 of 6
 different things").
 
 Then one offline run (no web, no browser, only the harness tools) reads those actions and proposes at
@@ -51,7 +51,7 @@ run offline (Codex cannot), the run is skipped and a Decision records it.
 
 ## Every line waits for your decision
 
-Proposals appear on the You page: accept (optionally with your own wording), reject, or later retire
+Proposals appear on the About you page: accept (optionally with your own wording), reject, or later retire
 a line, each with an optional reason. Nothing reaches a prompt until you accept it. A line you write
 or edit may not contain your user id or an email address; it is refused and you can rewrite it. Your
 decisions are actions too: a line you rejected is shown to the next retro with your reason, so it is
@@ -69,7 +69,7 @@ round, stakeholder read, knowledge search, card or persona list.
 ## Switching it off
 
 - `userPersona.enabled: false` stops learning and removes the picture from the prompts.
-- `userPersona.useInPrompts: false` keeps learning (and the You page) but leaves the prompts exactly
+- `userPersona.useInPrompts: false` keeps learning (and the About you page) but leaves the prompts exactly
   as they were without it.
 
 Learning also needs lessons and the retro to be on.

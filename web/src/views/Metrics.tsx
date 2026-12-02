@@ -12,7 +12,6 @@ export function Metrics({ wsId }: { wsId: string }) {
   const r = m.report;
   return (
     <div className="metrics">
-      <h2>Metrics</h2>
       <Filters filter={m.filter} onChange={m.setFilter} />
       {m.error && <div className="error">{m.error}</div>}
       {!r && m.loading && <p className="muted">Loading metrics…</p>}
@@ -28,7 +27,7 @@ export function Metrics({ wsId }: { wsId: string }) {
           </p>
           <Kpis r={r} />
           <section>
-            <h3>Over time</h3>
+            <h2>Over time</h2>
             <div className="metric-charts">
               {CHARTED_METRICS.map((c) => (
                 <LineChart key={c.id} metric={c} points={r.series} />
@@ -118,6 +117,7 @@ function Kpis({ r }: { r: MetricsReport }) {
   );
 }
 
+/** The chart's drawing coordinates (its viewBox), not a size on screen: the theme sizes the chart (`size.chartHeight`). */
 const BOX = { width: 320, height: 120, pad: 8 };
 
 function LineChart({ metric, points }: { metric: ChartedMetric; points: MetricsPoint[] }) {
@@ -137,8 +137,8 @@ function LineChart({ metric, points }: { metric: ChartedMetric; points: MetricsP
         {g.path && <path className="chart-line" d={g.path} />}
         {g.dots.map((d) => (
           <g key={d.bucket}>
-            <circle className="chart-dot" cx={d.x} cy={d.y} r={4} />
-            <circle className="chart-hit" cx={d.x} cy={d.y} r={10}>
+            <circle className="chart-dot" cx={d.x} cy={d.y} />
+            <circle className="chart-hit" cx={d.x} cy={d.y}>
               <title>{`${d.bucket}: ${formatMetric(d.value, metric.kind)}`}</title>
             </circle>
           </g>
@@ -192,7 +192,7 @@ function GroupTable({ r }: { r: MetricsReport }) {
   const label = GROUP_BY_OPTIONS.find((o) => o.value === r.groupBy)?.label ?? r.groupBy;
   return (
     <section>
-      <h3>By {label.toLowerCase()}</h3>
+      <h2>By {label.toLowerCase()}</h2>
       {r.groups.length === 0 && <p className="muted">No agent work in this window.</p>}
       {r.groups.length > 0 && (
         <table>
@@ -244,7 +244,7 @@ function Failures({ r }: { r: MetricsReport }) {
   return (
     <div className="split even">
       <section>
-        <h3>Run failures by reason</h3>
+        <h2>Run failures by reason</h2>
         {r.failuresByReason.length === 0 ? (
           <p className="muted">No failed runs.</p>
         ) : (
@@ -261,7 +261,7 @@ function Failures({ r }: { r: MetricsReport }) {
         )}
       </section>
       <section>
-        <h3>Review issues by class</h3>
+        <h2>Review issues by class</h2>
         {r.reviewIssuesByClass.length === 0 ? (
           <p className="muted">No review issues.</p>
         ) : (
@@ -293,7 +293,7 @@ function OutcomeLabels({ r }: { r: MetricsReport }) {
   const cols = outcomeColumns(r);
   return (
     <section>
-      <h3>Outcome labels</h3>
+      <h2>Outcome labels</h2>
       {cols.length === 0 ? (
         <p className="muted">No decision outcomes in this window.</p>
       ) : (
@@ -331,7 +331,7 @@ function LessonsSlot({ lessons }: { lessons: MetricsReport['lessons'] }) {
   const rows = lessonsEffectRows(lessons);
   return (
     <section data-testid="lessons-slot">
-      <h3>Lessons effect per rule and prompt version</h3>
+      <h2>Lessons effect per rule and prompt version</h2>
       {rows.length === 0 && <p className="muted">No lesson rules in this business yet.</p>}
       {rows.map((r) => (
         <div key={r.key} className="card">
@@ -382,7 +382,7 @@ function KnowledgeSection({ r }: { r: MetricsReport }) {
   const ret = k.retrieval;
   return (
     <section>
-      <h3>Knowledge</h3>
+      <h2>Knowledge</h2>
       <p>
         {k.store.facts.current} current facts ({formatRate(k.freshness.staleShare)} stale) · {k.store.artifacts} artifacts ·{' '}
         {k.store.chunks} chunks
@@ -429,7 +429,7 @@ function ExportExclusions({ wsId }: { wsId: string }) {
   const s = useExportSummaryOnDemand(wsId);
   return (
     <section>
-      <h3>Training export exclusions</h3>
+      <h2>Training export exclusions</h2>
       <p className="muted small">Computing this runs the whole export, so it is done only when you ask.</p>
       <button disabled={s.busy} onClick={() => void s.compute()}>
         Compute export exclusions

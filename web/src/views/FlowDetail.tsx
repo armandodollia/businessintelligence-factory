@@ -50,9 +50,9 @@ export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; 
   return (
     <div className="flow-detail">
       {back}
-      <h3>
+      <h2>
         {d.subject.name} — {d.flow.name}
-      </h3>
+      </h2>
       <div className="small">
         {d.flow.variant && <span className="tag">{d.primary ? `main way: ${d.flow.variant}` : `other way: ${d.flow.variant}`}</span>}
         {d.partial && (
@@ -78,7 +78,7 @@ export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; 
       {f.notice && <div className="small">{f.notice}</div>}
 
       <section>
-        <h4>Why it is here</h4>
+        <h3>Why it is here</h3>
         <div>
           Checklist score <b>{scoreText(d.checklist)}</b> · personas (simulated){' '}
           <b>{d.persona === undefined ? 'no comparison' : scoreText(d.persona)}</b>
@@ -93,13 +93,13 @@ export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; 
       </section>
 
       <section>
-        <h4>Steps</h4>
+        <h3>Steps</h3>
         <StepStrip steps={d.steps} anchorOf={stepAnchor} />
         {d.flow.notable && <div className="small">Anything else notable: {d.flow.notable}</div>}
       </section>
 
       <section>
-        <h4>Checks</h4>
+        <h3>Checks</h3>
         {d.checks.length === 0 && <p className="small muted">No check answered yet.</p>}
         {d.checks.length > 0 && (
           <table>
@@ -121,12 +121,12 @@ export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; 
       </section>
 
       <section>
-        <h4>Reviews ({d.mentions.length})</h4>
+        <h3>Reviews ({d.mentions.length})</h3>
         {d.mentions.length === 0 && <p className="small muted">No review found for this flow.</p>}
         {d.mentions.map((m) => (
           <div key={m.id} className="feedback" data-mention={m.id}>
             {m.quoteWithheld ? (
-              <p className="small muted">Quote withheld: its stored copy is private stakeholder research.</p>
+              <p className="small"><span className="withheld">Quote withheld: its stored copy is private stakeholder research.</span></p>
             ) : (
               <blockquote className="evidence-text">
                 <pre>{m.quote}</pre>
@@ -152,7 +152,7 @@ export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; 
       </section>
 
       <section>
-        <h4>What the personas said (simulated)</h4>
+        <h3>What the personas said (simulated)</h3>
         <p className="small muted">These are simulated judgments by personas, not evidence.</p>
         {d.verdicts.length === 0 && <p className="small muted">No comparison: no persona has judged this flow.</p>}
         {f.counted.map((v) => (
@@ -171,7 +171,7 @@ export function FlowDetail({ wsId, flowId, flowTypes, onBack }: { wsId: string; 
       </section>
 
       <section>
-        <h4>Your rulings</h4>
+        <h3>Your rulings</h3>
         {d.overrides.length === 0 && <p className="small muted">No ruling on this flow.</p>}
         <OverrideList overrides={d.overrides} actions={f} />
       </section>
@@ -265,7 +265,7 @@ function VerdictCard({ v, f }: { v: Verdict; f: Detail }) {
   return (
     <div className="card simulated" data-verdict={v.id}>
       <div>
-        <span className="tag">simulated</span> <b>{personaLabel(v.persona)}</b> {outcome}
+        <span className="tag simulated">simulated</span> <b>{personaLabel(v.persona)}</b> {outcome}
       </div>
       <div className="small muted">
         {STAGE_WORDS[v.stage]} · confidence {Math.round(v.confidence * 100)}%

@@ -12,13 +12,13 @@ import { CriteriaRatings } from '../CriterionRating.js';
  * ungrounded concerns, the other side, another route, what it is unsure about, its rulings and its
  * earlier rounds, the personas that were unavailable or have used up their rounds, and the baseline.
  */
-export function PersonaPanel({ wsId, rec }: { wsId: string; rec: RecommendationView }) {
+export function PersonaPanel({ wsId, rec, names = {} }: { wsId: string; rec: RecommendationView; names?: Record<string, string> }) {
   const { panel } = rec;
   const reactions = (
     <>
       {rec.personaFeedback.length === 0 && <span className="muted">no persona feedback</span>}
       {rec.personaFeedback.map((pf) => (
-        <PersonaFeedbackCell key={pf.personaId} wsId={wsId} recId={rec.id} feedback={pf} panel={panel} />
+        <PersonaFeedbackCell key={pf.personaId} wsId={wsId} recId={rec.id} feedback={pf} panel={panel} name={names[pf.personaId]} />
       ))}
     </>
   );
@@ -33,7 +33,7 @@ export function PersonaPanel({ wsId, rec }: { wsId: string; rec: RecommendationV
         .map((u) => (
           <div key={u.personaId} className="feedback">
             <div>
-              <b>{u.personaId}</b>
+              <PersonaName id={u.personaId} name={names[u.personaId]} />
             </div>
             <Unavailable {...u} />
           </div>
@@ -50,7 +50,7 @@ function Spread({ panel }: { panel: RecommendationPanel }) {
     <div className="small">
       {panel.disagreement.length > 0 && (
         <div>
-          <span className="tag">simulated</span> <b>Where they disagree</b>
+          <span className="tag simulated">simulated</span> <b>Where they disagree</b>
           {`: ${panel.disagreement.map((d) => `${d.scale} ${d.min} to ${d.max}`).join('; ')}`}
         </div>
       )}
@@ -97,14 +97,25 @@ function ReadOf({ reaction }: { reaction: PanelBaseline }) {
   );
 }
 
-function PersonaFeedbackCell({ wsId, recId, feedback, panel }: { wsId: string; recId: string; feedback: PersonaFeedback; panel: RecommendationPanel | undefined }) {
+/** A persona by its segment name with its id beside it, or by its id alone when the name is not known. */
+function PersonaName({ id, name }: { id: string; name: string | undefined }) {
+  if (!name) return <b>{id}</b>;
+  return (
+    <>
+      <b>{name}</b> <span className="small muted">{id}</span>
+    </>
+  );
+}
+
+function PersonaFeedbackCell(props: { wsId: string; recId: string; feedback: PersonaFeedback; panel: RecommendationPanel | undefined; name: string | undefined }) {
+  const { wsId, recId, feedback, panel } = props;
   const unavailable = panel?.unavailable.find((u) => u.personaId === feedback.personaId);
   const limit = panel?.limitReached.find((l) => l.personaId === feedback.personaId);
   const earlier = panel?.earlierRounds.filter((e) => e.personaId === feedback.personaId) ?? [];
   return (
     <div className="feedback">
       <div>
-        <span className="tag">simulated</span> <b>{feedback.personaId}</b>
+        <span className="tag simulated">simulated</span> <PersonaName id={feedback.personaId} name={props.name} />
         <ReadOf reaction={feedback} />
       </div>
       {feedback.sameAsBaseline === true && <div className="small muted">Adds nothing beyond a general reader</div>}
@@ -138,7 +149,7 @@ function PlainRead({ reaction, noBasis }: { reaction: PanelBaseline; noBasis: st
   return (
     <div className="feedback">
       <div>
-        <span className="tag">simulated</span>
+        <span className="tag simulated">simulated</span>
         <ReadOf reaction={reaction} />
       </div>
       <Scores scores={reaction.scores} />

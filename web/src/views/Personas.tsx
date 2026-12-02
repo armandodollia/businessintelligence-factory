@@ -2,7 +2,7 @@ import { useEvidenceFlags } from '../logic/evidenceFlags.js';
 import { usePersonaLearning, usePersonas } from '../logic/hooks.js';
 import { CriterionRating } from './CriterionRating.js';
 import { EvidenceBadge } from './EvidenceChanged.js';
-import { EvidenceList } from './EvidenceList.js';
+import { EvidenceDetails } from './EvidenceList.js';
 import { LastReviewNote } from './LastReviewNote.js';
 import { Learning } from './personas/Learning.js';
 
@@ -13,7 +13,6 @@ export function Personas({ wsId }: { wsId: string }) {
   const ef = useEvidenceFlags(wsId);
   return (
     <div>
-      <h2>Audience & Personas</h2>
       <p className="muted">
         Personas are built from evidence; their feedback on recommendations is <b>simulated</b>.
       </p>
@@ -74,10 +73,7 @@ export function Personas({ wsId }: { wsId: string }) {
                     />
                   </td>
                   <td>
-                    <details>
-                      <summary>{f.evidence.length}</summary>
-                      <EvidenceList ids={f.evidence} />
-                    </details>
+                    <EvidenceDetails ids={f.evidence} summary={f.evidence.length} />
                   </td>
                 </tr>
               ))}

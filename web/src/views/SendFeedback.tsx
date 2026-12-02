@@ -9,14 +9,17 @@ export function SendFeedback() {
   const { choices, preview } = f;
   return (
     <div>
-      <h2>Send feedback</h2>
+      <header className="page-head">
+        <h1>Send feedback</h1>
+        <p>Save a feedback file to send to the developer.</p>
+      </header>
       <p>
         This makes one file with the figures of how the tool worked for you: runs, failures, review rounds, costs, your ratings and
         decisions. The application sends nothing. You save the file and send it yourself.
       </p>
 
       <section>
-        <h3>Period</h3>
+        <h2>Period</h2>
         <div className="row">
           <label>
             From
@@ -31,7 +34,7 @@ export function SendFeedback() {
       </section>
 
       <section>
-        <h3>What the file includes</h3>
+        <h2>What the file includes</h2>
         {LEVELS.map((l) => (
           <div key={l.level}>
             <label>
@@ -45,7 +48,7 @@ export function SendFeedback() {
       </section>
 
       <section>
-        <h3>Note</h3>
+        <h2>Note</h2>
         <label>
           Note (optional)
           <textarea rows={4} maxLength={4000} value={choices.note} onChange={(e) => f.set('note', e.target.value)} />
@@ -67,7 +70,7 @@ export function SendFeedback() {
 
       {preview && (
         <section>
-          <h3>Preview</h3>
+          <h2>Preview</h2>
           <p>File size: {formatBytes(preview.totalBytes)}, compressed.</p>
           <table className="small">
             <thead>

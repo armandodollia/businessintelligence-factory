@@ -3,10 +3,11 @@ import { isCouncilReviewed, reviewDecisionLabel } from '../logic/council.js';
 import { changedArtifactLabel, describeEvent, eventRunId, payloadText, shortDate, summarize, toggle } from '../logic/format.js';
 import { artifactUrl, useChanges, useDecisions, useForm, useResearch } from '../logic/hooks.js';
 import { researchRunning, STOP_RESEARCH_NOTE, taskRowId } from '../logic/research.js';
-import { isWithheld, WITHHELD_TEXT } from '../logic/stakeholders.js';
+import { isWithheld } from '../logic/stakeholders.js';
 import { ALL_PHASES, OPTIONAL_PHASES, type ResearchPhase } from '../logic/types.js';
 import { CouncilTable } from './CouncilTable.js';
 import { PendingRequests } from './PendingRequests.js';
+import { Withheld } from './Withheld.js';
 
 /** `path`: `<runId>/<taskId>` of a link to one task (`taskHref`): that run is shown and the task marked. */
 export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
@@ -18,7 +19,9 @@ export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
   }, [focusRun, selectRun]);
   const focusShown = r.tasks.some((t) => t.id === focusTask);
   useEffect(() => {
-    if (focusTask && focusShown) document.getElementById(taskRowId(focusTask))?.scrollIntoView?.({ block: 'center' });
+    const row = focusTask && focusShown ? document.getElementById(taskRowId(focusTask)) : null;
+    row?.scrollIntoView?.({ block: 'center' });
+    row?.focus({ preventScroll: true });
   }, [focusTask, focusShown]);
   const plan = useDecisions(wsId, 'task_proposal');
   const reviews = useDecisions(wsId, 'review');
@@ -32,12 +35,11 @@ export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
 
   return (
     <div>
-      <h2>Research</h2>
       <PendingRequests wsId={wsId} />
       {r.error && <div className="error">{r.error}</div>}
 
       <section>
-        <h3>Start a run</h3>
+        <h2>Start a run</h2>
         <div className="row wrap">
           {[...OPTIONAL_PHASES, ...ALL_PHASES].map((p) => (
             <label key={p} className="inline">
@@ -53,7 +55,7 @@ export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
 
       {(running || r.stopping) && (
         <section>
-          <h3>Research is running</h3>
+          <h2>Research is running</h2>
           {!confirmingStop && (
             <button disabled={r.stopping} onClick={() => setConfirmingStop(true)}>
               {r.stopping ? 'Stopping…' : 'Stop research'}
@@ -82,7 +84,7 @@ export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
       <WhatChanged wsId={wsId} />
 
       <section>
-        <h3>Runs</h3>
+        <h2>Runs</h2>
         {r.runs.length === 0 && <p className="muted">No runs yet.</p>}
         <ul className="plain">
           {r.runs.map((run) => (
@@ -100,7 +102,7 @@ export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
       </section>
 
       <section>
-        <h3>Tasks</h3>
+        <h2>Tasks</h2>
         <table>
           <thead>
             <tr>
@@ -115,12 +117,12 @@ export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
           <tbody>
             {r.tasks.map((t) => (
               <Fragment key={t.id}>
-                <tr id={taskRowId(t.id)} className={t.id === focusTask ? 'focus' : undefined}>
+                <tr id={taskRowId(t.id)} className={t.id === focusTask ? 'focus' : undefined} tabIndex={t.id === focusTask ? -1 : undefined}>
                   <td>{t.phase}</td>
                   <td>{t.type}</td>
                   <td>
                     {isWithheld(t) ? (
-                      <span className="muted">{WITHHELD_TEXT}</span>
+                      <Withheld />
                     ) : (
                       <>
                         {t.subject && <b>{t.subject} </b>}
@@ -162,7 +164,7 @@ export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
 
       <div className="split">
         <section className="main">
-          <h3>Live</h3>
+          <h2>Live</h2>
           <div className="log">
             {r.liveEvents.length === 0 && <div className="muted">waiting for events…</div>}
             {[...r.liveEvents].reverse().slice(0, 200).map((e, i) => (
@@ -173,13 +175,13 @@ export function Research({ wsId, path }: { wsId: string; path?: string[] }) {
           </div>
         </section>
         <aside>
-          <h3>Orchestrator plan</h3>
+          <h2>Orchestrator plan</h2>
           <ul className="plain small">
             {plan.decisions.slice(0, 20).map((d) => (
               <li key={d.id}>{payloadText(d.payload, 200)}</li>
             ))}
           </ul>
-          <h3>Review rounds</h3>
+          <h2>Review rounds</h2>
           <ul className="plain small">
             {reviews.decisions.slice(0, 30).map((d) => {
               // Review council: a member's own review and the round's review say what they are.
@@ -201,7 +203,7 @@ function WhatChanged({ wsId }: { wsId: string }) {
   const { changes, error } = useChanges(wsId);
   return (
     <section>
-      <h3>What changed</h3>
+      <h2>What changed</h2>
       <p className="muted">Differences between consecutive scheduled runs of the same phase.</p>
       {error && <div className="error">{error}</div>}
       {changes.length === 0 && <p className="muted">No scheduled runs compared yet.</p>}

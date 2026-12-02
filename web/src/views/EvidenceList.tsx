@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from 'react';
 import { evidenceLabel, useEvidence } from '../logic/hooks.js';
 
 /** Screenshots as ordered thumbnails per flow; archived pages / documents as links. */
@@ -38,5 +39,20 @@ export function EvidenceList({ ids }: { ids: string[] }) {
         </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * Evidence one click away: a disclosure that reads the evidence only once it is opened. A page that lists
+ * hundreds of items (the Findings page of a full run has over a thousand) would otherwise ask for every
+ * artifact at once.
+ */
+export function EvidenceDetails({ ids, summary, className }: { ids: string[]; summary?: ReactNode; className?: string }) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <details className={className} onToggle={(e) => e.currentTarget.open && setOpened(true)}>
+      <summary>{summary ?? `Evidence (${ids.length})`}</summary>
+      {opened && <EvidenceList ids={ids} />}
+    </details>
   );
 }

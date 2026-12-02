@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { shortDate } from '../logic/format.js';
-import { isWithheld, WITHHELD_TEXT } from '../logic/stakeholders.js';
+import { isWithheld } from '../logic/stakeholders.js';
 import type { CostGroup } from '../logic/types.js';
 import {
   describeRunEvent,
@@ -15,6 +15,7 @@ import {
   useRunEvents,
 } from '../logic/usage.js';
 import { PLANT_RUN_LABEL, PLANT_RUN_NOTE, plantUsageLine, usePlantRunIds } from '../logic/plants.js'; // planted-defect audits
+import { Withheld } from './Withheld.js';
 
 /** Usage & prompts: costs and budgets, per-prompt-version trend, calibration history, run events. */
 export function Usage({ wsId }: { wsId: string }) {
@@ -22,7 +23,6 @@ export function Usage({ wsId }: { wsId: string }) {
   const [runId, setRunId] = useState<string | null>(null);
   return (
     <div>
-      <h2>Usage &amp; prompts</h2>
       <Costs wsId={wsId} />
       <PromptVersions wsId={wsId} onPrompt={setPromptHash} />
       {promptHash && <PromptText hash={promptHash} onClose={() => setPromptHash(null)} />}
@@ -46,7 +46,7 @@ function Costs({ wsId }: { wsId: string }) {
   const t = report.total;
   return (
     <section>
-      <h3>Costs</h3>
+      <h2>Costs</h2>
       <p>
         <b>{formatUsd(t.costUsd)}</b> · {formatTokens(t.totalTokens)} tokens · {t.runs} runs
         {t.unpriced > 0 && <span className="muted"> · {t.unpriced} usage records without a price</span>}
@@ -107,7 +107,7 @@ function PromptVersions({ wsId, onPrompt }: { wsId: string; onPrompt: (hash: str
   const { rows, error } = usePromptVersionMetrics(wsId);
   return (
     <section>
-      <h3>Prompt versions</h3>
+      <h2>Prompt versions</h2>
       <p className="muted small">Per role, oldest version first: rating agreement and review outcomes of the work each version produced.</p>
       {error && <div className="error">{error}</div>}
       <table>
@@ -173,7 +173,7 @@ function CalibrationHistory({ wsId }: { wsId: string }) {
   const h = useCalibrationHistory(wsId);
   return (
     <section>
-      <h3>Calibration history</h3>
+      <h2>Calibration history</h2>
       <p className="muted small">Approved prompt patches of this business, per role. Reverting restores an earlier appendix and is logged.</p>
       {h.error && <div className="error">{h.error}</div>}
       {h.reverted && (
@@ -229,7 +229,7 @@ function Runs({
   const plantLine = plantUsageLine(runs, plantRuns);
   return (
     <section>
-      <h3>Agent runs</h3>
+      <h2>Agent runs</h2>
       {error && <div className="error">{error}</div>}
       {plantLine && <p className="muted">{plantLine}</p>}
       <table>
@@ -269,7 +269,7 @@ function Runs({
               </td>
               <td>{r.status}</td>
               <td>{r.attempts ?? '—'}</td>
-              <td className="small">{isWithheld(r) ? (r.status === 'failed' ? WITHHELD_TEXT : '') : r.failureReason}</td>
+              <td className="small">{isWithheld(r) ? r.status === 'failed' && <Withheld /> : r.failureReason}</td>
               <td>{formatTokens(r.usage.totalTokens)}</td>
               <td>{formatUsd(r.usage.costUsd)}</td>
               <td>
@@ -316,7 +316,9 @@ function RunEvents({ wsId, runId, onClose }: { wsId: string; runId: string; onCl
         </ul>
       )}
       <div className="log">
-        {v.withheld && <div className="log-line muted">{WITHHELD_TEXT}</div>}
+        {v.withheld && <div className="log-line">
+            <Withheld />
+          </div>}
         {v.events.map((e, i) => (
           <div key={v.offset + i} className="log-line">
             {describeRunEvent(e)}

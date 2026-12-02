@@ -36,7 +36,6 @@ export function Competitors({ wsId }: { wsId: string }) {
   );
   return (
     <div>
-      <h2>Competitors</h2>
       <p className="muted">Comparison areas: 5 = the competitor is much better than you, 3 = on par, 1 = much worse.</p>
       {error && <div className="error">{error}</div>}
       {cs.actionError && <div className="error">{cs.actionError}</div>}

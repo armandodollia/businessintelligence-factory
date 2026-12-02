@@ -6,7 +6,6 @@
  */
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseRoute, WORKSPACE_PAGES } from '../../web/src/logic/router.js';
 import type { PersonaLearningView, PersonaProposal, UserInteraction, UserPersonaView } from '../../web/src/logic/types.js';
 import { asUserPersonaView, lineEvidenceText, nextRetroLine, statsLine, usedByLine } from '../../web/src/logic/userPersona.js';
 import { Lessons } from '../../web/src/views/Lessons.js';
@@ -96,11 +95,6 @@ describe('You page wording', () => {
 });
 
 describe('You page', () => {
-  it('is a workspace page named "You"', () => {
-    expect(WORKSPACE_PAGES.find((p) => p.page === 'you')?.label).toBe('You');
-    expect(parseRoute('#/w/ws_1/you')).toEqual({ name: 'workspace', wsId: 'ws_1', page: 'you' });
-  });
-
   it('renders fields, lines, the proposal with the assumption, statistics and the next-retro line; text as text', async () => {
     render(<You wsId="ws_1" />);
     expect(await screen.findByRole('heading', { name: 'How the tool sees you' })).toBeTruthy();

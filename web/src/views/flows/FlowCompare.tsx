@@ -32,9 +32,9 @@ export function FlowCompare({ wsId, a, b, onBack }: { wsId: string; a: string; b
   return (
     <div className="flow-compare">
       {back}
-      <h3>
+      <h2>
         {compare.flowType.name}: {nameOf(compare.a.flow.id)} and {nameOf(compare.b.flow.id)}
-      </h3>
+      </h2>
       <table>
         <thead>
           <tr>
@@ -63,11 +63,11 @@ export function FlowCompare({ wsId, a, b, onBack }: { wsId: string; a: string; b
           ))}
         </tbody>
       </table>
-      <h4>What the personas said about this pair (simulated)</h4>
+      <h3>What the personas said about this pair (simulated)</h3>
       {compare.verdicts.length === 0 && <p className="small muted">No persona has judged this pair.</p>}
       {compare.verdicts.map((v) => (
         <div key={v.id} className="card simulated">
-          <span className="tag">simulated</span> <b>{personaLabel(v.persona)}</b>:{' '}
+          <span className="tag simulated">simulated</span> <b>{personaLabel(v.persona)}</b>:{' '}
           {v.winner === 'tie'
             ? 'a tie'
             : `${STRENGTH_WORDS[v.strength]} prefers ${nameOf(v.winner === 'a' ? v.flowAId : v.flowBId)}`}{' '}

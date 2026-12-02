@@ -237,10 +237,10 @@ with every open re-check flag of that fact, so an item citing several such facts
 fact, named after it. A stale fact takes two steps: the re-check, then, if it replaced or retracted the
 fact, a new flag with Re-synthesize.
 
-**Where.** The Review queue lists flagged items above the ratings. Strategy, Findings & Evidence
-(hypotheses), Audience & Personas, Competitors and Flows (the ranking row and the flow header) show an
+**Where.** The Review queue lists flagged items above the ratings. Recommendations, Findings
+(hypotheses), Personas, Competitors and Flows (the ranking row and the flow header) show an
 "Evidence changed" badge that opens the same panel, "Re-synthesizing" with a link to that task on the
-Research page while it runs, and how it ended with a link to the page that shows what replaced the item.
+Runs & tasks page while it runs, and how it ended with a link to the page that shows what replaced the item.
 An item that replaced a superseded one says "Re-synthesized from" the old one. Flag rows are not exported. The two feedback
 events follow the export's upload rules.
 
@@ -270,7 +270,7 @@ The export adds retrieval events and fact observations, under the upload rules.
 
 ## Knowledge view
 
-The **Knowledge** tab searches the store as you ("this part of the business" / "whole business"),
+The **Knowledge** page searches the store as you ("this part of the business" / "whole business"),
 lists entities and opens their cards, a fact's history and evidence (shown as plain text, never
 rendered), merge suggestions, stale facts, conflicts and unverified updates, and recent changes.
 Upload-derived items are marked with why the export leaves them out.

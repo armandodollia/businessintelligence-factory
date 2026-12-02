@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetRatingIndexes } from '../../web/src/logic/hooks.js';
 import { App } from '../../web/src/views/App.js';
@@ -117,24 +117,30 @@ describe('web views', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
   });
 
-  it('strategy shows persona feedback in a separate Simulated column with rating controls', async () => {
+  it('Recommendations shows persona feedback in a separate, marked Simulated section with rating controls', async () => {
     window.location.hash = '#/w/ws_1/strategy';
     render(<App />);
-    expect(await screen.findByText('Simplify onboarding')).toBeTruthy();
-    expect(screen.getByRole('columnheader', { name: 'Simulated' })).toBeTruthy();
-    // 2 recommendation criteria + priority + 4 simulated persona scores.
-    expect(screen.getAllByRole('button', { name: 'Agree' }).length).toBe(7);
-    await act(async () => {
-      screen.getAllByRole('button', { name: 'Disagree' })[0]!.click();
-    });
-    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Simplify onboarding' })).toBeTruthy();
+    const zone = screen.getByRole('heading', { name: /Simulated reactions/ }).closest('.simulated-zone') as HTMLElement;
+    // The reactions open on demand, then each persona score is ratable.
+    const reactions = within(zone).getByText(/^Show 1 persona reaction/).closest('details')!;
+    expect(reactions.open).toBe(false);
+    await act(async () => within(zone).getByText(/^Show 1 persona reaction/).click());
+    expect(reactions.open).toBe(true);
+    const persona = zone.querySelector('.persona-reactions') as HTMLElement;
+    expect(within(persona).getAllByRole('button', { name: 'Agree' })).toHaveLength(4);
+    // Rating a persona score: disagree, then a value to save.
+    await act(async () => within(persona).getAllByRole('button', { name: 'Disagree' })[0]!.click());
+    expect(within(persona).getByRole('button', { name: 'Save' })).toBeTruthy();
   });
 
   it('renders weights editor, prompt patch panel and what-changed list', async () => {
     window.location.hash = '#/w/ws_1/strategy';
     render(<App />);
-    expect(await screen.findByText('Priority weights')).toBeTruthy();
-    expect(screen.getByLabelText('weight upside')).toBeTruthy();
+    const weights = (await screen.findByText('Priority weights')).closest('details')!;
+    await act(async () => screen.getByText('Priority weights').click());
+    expect(weights.open).toBe(true);
+    expect(within(weights).getByLabelText('weight upside')).toBeTruthy();
     cleanup();
     window.location.hash = '#/w/ws_1/decisions';
     render(<App />);
@@ -191,7 +197,7 @@ describe('web views', () => {
   it('renders workspaces and settings', async () => {
     window.location.hash = '#/settings';
     render(<App />);
-    expect(await screen.findByText(/Strategy page/)).toBeTruthy();
+    expect(await screen.findByText(/Recommendations page/)).toBeTruthy();
     expect(screen.queryByText(/Persona weight in priority/)).toBeNull();
     cleanup();
     window.location.hash = '#/';

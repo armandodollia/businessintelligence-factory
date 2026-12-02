@@ -244,12 +244,15 @@ const ITEM_PAGES: Record<FlaggedItemType, WorkspacePage> = {
 
 /**
  * A link to the page that shows what replaced the item (what its resolved flags' task saved in its place),
- * or undefined when nothing did. The page itself: only Research reads an id from the link; the new item
- * names the one it replaced (`replacedItem`).
+ * or undefined when nothing did. A recommendation's link opens the new recommendation; for the other kinds the
+ * page itself (the new item names the one it replaced, `replacedItem`).
  */
 export function replacementHref(wsId: string, flags: FlagView[]): string | undefined {
   const f = flags.find((x) => x.status === 'resolved' && (x.task?.saved ?? []).some((id) => id !== x.itemId));
-  return f ? workspaceHref(wsId, ITEM_PAGES[f.itemType]) : undefined;
+  if (!f) return undefined;
+  // Recommendations shows one item at a time, so its link names the replacement; the other pages list theirs.
+  const saved = f.itemType === 'recommendation' ? f.task!.saved.find((id) => id !== f.itemId) : undefined;
+  return saved ? workspaceHref(wsId, 'strategy', saved) : workspaceHref(wsId, ITEM_PAGES[f.itemType]);
 }
 
 /**

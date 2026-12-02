@@ -1,0 +1,924 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T11:03:50+00:00",
+  "title": "Design System: Business Intelligence Factory",
+  "sourceOfTruth": "web/public/themes/survey.json (values) via web/src/logic/theme.ts. The theme JSON wins over this file on any difference. How to edit: docs/ui/theming.md.",
+  "extensions": {
+    "colorMeta": {
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#f6f4ee",
+        "oklch": "oklch(96.7% 0.008 91)",
+        "dark": "#12171c",
+        "cssVar": "--color-paper",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#262522",
+          "#43423e",
+          "#63615c",
+          "#84827d",
+          "#a6a5a1",
+          "#cac9c6",
+          "#efeeec"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Sheet",
+        "canonical": "#fcfbf8",
+        "oklch": "oklch(98.8% 0.004 91)",
+        "dark": "#182028",
+        "cssVar": "--color-surface",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252524",
+          "#424240",
+          "#62615f",
+          "#838280",
+          "#a6a5a3",
+          "#cac9c7",
+          "#efeeed"
+        ]
+      },
+      "sunken": {
+        "role": "neutral",
+        "displayName": "Sunken",
+        "canonical": "#eeebe2",
+        "oklch": "oklch(94.0% 0.012 92)",
+        "dark": "#0d1216",
+        "cssVar": "--color-sunken",
+        "tonalRamp": [
+          "#0c0b09",
+          "#262521",
+          "#44423c",
+          "#63615a",
+          "#85827b",
+          "#a7a59f",
+          "#cbc9c4",
+          "#f0eeeb"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1a1e22",
+        "oklch": "oklch(23.3% 0.010 248)",
+        "dark": "#e6e9ec",
+        "cssVar": "--color-ink",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232528",
+          "#3f4246",
+          "#5d6266",
+          "#7e8388",
+          "#a2a5a9",
+          "#c6c9cd",
+          "#eceff1"
+        ]
+      },
+      "ink2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#454b53",
+        "oklch": "oklch(41.0% 0.016 256)",
+        "dark": "#b8bfc7",
+        "cssVar": "--color-ink2",
+        "tonalRamp": [
+          "#090b0e",
+          "#222529",
+          "#3e4248",
+          "#5c6269",
+          "#7d838b",
+          "#a0a5ac",
+          "#c5c9cf",
+          "#eceff3"
+        ]
+      },
+      "ink3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "#626870",
+        "oklch": "oklch(51.5% 0.015 256)",
+        "dark": "#939ca6",
+        "cssVar": "--color-ink3",
+        "tonalRamp": [
+          "#090b0e",
+          "#222529",
+          "#3e4248",
+          "#5c6269",
+          "#7d838a",
+          "#a1a5ac",
+          "#c5c9cf",
+          "#eceff3"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#dcd7ca",
+        "oklch": "oklch(88.0% 0.018 89)",
+        "dark": "#28323c",
+        "cssVar": "--color-rule",
+        "tonalRamp": [
+          "#0c0b08",
+          "#27251f",
+          "#45423a",
+          "#656157",
+          "#868277",
+          "#a8a59b",
+          "#ccc9c1",
+          "#f0eee9"
+        ]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Rule Strong",
+        "canonical": "#8a8373",
+        "oklch": "oklch(61.2% 0.025 87)",
+        "dark": "#66737f",
+        "cssVar": "--color-rule-strong",
+        "tonalRamp": [
+          "#0d0b07",
+          "#28251d",
+          "#464237",
+          "#676153",
+          "#888273",
+          "#aaa598",
+          "#cdc9bf",
+          "#f1eee7"
+        ]
+      },
+      "rail": {
+        "role": "secondary",
+        "displayName": "Sheet Blue",
+        "canonical": "#16324a",
+        "oklch": "oklch(30.8% 0.055 247)",
+        "dark": "#0b1925",
+        "cssVar": "--color-rail",
+        "tonalRamp": [
+          "#040c14",
+          "#182734",
+          "#304457",
+          "#4a647d",
+          "#6a869f",
+          "#91a8be",
+          "#b9ccdd",
+          "#e3f0fe"
+        ]
+      },
+      "rail-ink": {
+        "role": "secondary",
+        "displayName": "Rail Ink",
+        "canonical": "#e9eff4",
+        "oklch": "oklch(94.9% 0.009 243)",
+        "dark": "#dbe5ee",
+        "cssVar": "--color-rail-ink",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232528",
+          "#3f4245",
+          "#5d6266",
+          "#7e8387",
+          "#a1a6a9",
+          "#c6cacc",
+          "#eceff1"
+        ]
+      },
+      "rail-muted": {
+        "role": "secondary",
+        "displayName": "Rail Muted",
+        "canonical": "#a8bccc",
+        "oklch": "oklch(78.5% 0.032 242)",
+        "dark": "#8fa5b8",
+        "cssVar": "--color-rail-muted",
+        "tonalRamp": [
+          "#070c10",
+          "#1d262d",
+          "#37444e",
+          "#536471",
+          "#748593",
+          "#99a7b3",
+          "#bfcbd4",
+          "#e7f0f7"
+        ]
+      },
+      "rail-active": {
+        "role": "secondary",
+        "displayName": "Rail Active",
+        "canonical": "#25506f",
+        "oklch": "oklch(41.5% 0.071 242)",
+        "dark": "#1d3a52",
+        "cssVar": "--color-rail-active",
+        "tonalRamp": [
+          "#020c16",
+          "#112737",
+          "#27455c",
+          "#3f6683",
+          "#5f87a6",
+          "#88aac4",
+          "#b3cde2",
+          "#def1ff"
+        ]
+      },
+      "rail-active-ink": {
+        "role": "secondary",
+        "displayName": "Rail Active Ink",
+        "canonical": "#ffffff",
+        "oklch": "oklch(100.0% 0.000 90)",
+        "dark": "#ffffff",
+        "cssVar": "--color-rail-active-ink",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "rail-rule": {
+        "role": "secondary",
+        "displayName": "Rail Rule",
+        "canonical": "#2b4b66",
+        "oklch": "oklch(40.1% 0.059 245)",
+        "dark": "#1c2f40",
+        "cssVar": "--color-rail-rule",
+        "tonalRamp": [
+          "#030c15",
+          "#162735",
+          "#2e4558",
+          "#47657f",
+          "#6786a1",
+          "#8fa9c0",
+          "#b7ccdf",
+          "#e1f1ff"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Water Blue",
+        "canonical": "#0a5f9e",
+        "oklch": "oklch(47.4% 0.125 248)",
+        "dark": "#62aee8",
+        "cssVar": "--color-accent",
+        "tonalRamp": [
+          "#000b20",
+          "#002646",
+          "#0d4471",
+          "#21659f",
+          "#4587c3",
+          "#75aadd",
+          "#a4cef7",
+          "#d4f2ff"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Deep Water",
+        "canonical": "#074a7c",
+        "oklch": "oklch(39.9% 0.104 248)",
+        "dark": "#8cc4ef",
+        "cssVar": "--color-accent-hover",
+        "tonalRamp": [
+          "#000c1c",
+          "#082741",
+          "#1b4569",
+          "#306594",
+          "#5287b9",
+          "#7eaad4",
+          "#abcdef",
+          "#d9f2ff"
+        ]
+      },
+      "accent-ink": {
+        "role": "primary",
+        "displayName": "Water Blue Ink",
+        "canonical": "#ffffff",
+        "oklch": "oklch(100.0% 0.000 90)",
+        "dark": "#08131c",
+        "cssVar": "--color-accent-ink",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "Shallow Water",
+        "canonical": "#e1edf6",
+        "oklch": "oklch(94.0% 0.018 240)",
+        "dark": "#16324a",
+        "cssVar": "--color-accent-soft",
+        "tonalRamp": [
+          "#080c0e",
+          "#21262a",
+          "#3c4348",
+          "#59636a",
+          "#7a848b",
+          "#9ea6ad",
+          "#c3cacf",
+          "#eaeff3"
+        ]
+      },
+      "verified": {
+        "role": "tertiary",
+        "displayName": "Woodland Green",
+        "canonical": "#2c6a37",
+        "oklch": "oklch(47.0% 0.103 147)",
+        "dark": "#7cc487",
+        "cssVar": "--color-verified",
+        "tonalRamp": [
+          "#001002",
+          "#0d2d13",
+          "#224d29",
+          "#387041",
+          "#5a9261",
+          "#85b389",
+          "#b0d4b3",
+          "#dcf7de"
+        ]
+      },
+      "unverified": {
+        "role": "tertiary",
+        "displayName": "Contour Amber",
+        "canonical": "#875a00",
+        "oklch": "oklch(50.4% 0.106 75)",
+        "dark": "#e2b75c",
+        "cssVar": "--color-unverified",
+        "tonalRamp": [
+          "#160800",
+          "#362000",
+          "#5a3b00",
+          "#815810",
+          "#a47939",
+          "#c29e6c",
+          "#e1c49d",
+          "#ffebce"
+        ]
+      },
+      "unverified-soft": {
+        "role": "tertiary",
+        "displayName": "Contour Amber Soft",
+        "canonical": "#f8edd5",
+        "oklch": "oklch(94.8% 0.034 86)",
+        "dark": "#33280f",
+        "cssVar": "--color-unverified-soft",
+        "tonalRamp": [
+          "#0e0b05",
+          "#29251a",
+          "#484133",
+          "#69604d",
+          "#8b816e",
+          "#aca493",
+          "#cfc9bb",
+          "#f3eee4"
+        ]
+      },
+      "failed": {
+        "role": "tertiary",
+        "displayName": "Survey Red",
+        "canonical": "#b0261d",
+        "oklch": "oklch(49.6% 0.176 29)",
+        "dark": "#f2827a",
+        "cssVar": "--color-failed",
+        "tonalRamp": [
+          "#220000",
+          "#4b0403",
+          "#791912",
+          "#aa2f25",
+          "#d15446",
+          "#ec8374",
+          "#ffb0a3",
+          "#ffddd3"
+        ]
+      },
+      "failed-soft": {
+        "role": "tertiary",
+        "displayName": "Survey Red Soft",
+        "canonical": "#f8e2df",
+        "oklch": "oklch(93.0% 0.025 27)",
+        "dark": "#3a1a18",
+        "cssVar": "--color-failed-soft",
+        "tonalRamp": [
+          "#0f0a09",
+          "#2c2221",
+          "#4b3e3d",
+          "#6e5d5a",
+          "#907d7b",
+          "#b0a19f",
+          "#d2c6c4",
+          "#f5eceb"
+        ]
+      },
+      "simulated": {
+        "role": "tertiary",
+        "displayName": "Overlay Violet",
+        "canonical": "#5a45ad",
+        "oklch": "oklch(47.0% 0.159 288)",
+        "dark": "#b3a6f2",
+        "cssVar": "--color-simulated",
+        "tonalRamp": [
+          "#0c0425",
+          "#251a4f",
+          "#41337c",
+          "#604fae",
+          "#8071d4",
+          "#a198eb",
+          "#c6c0ff",
+          "#ebe8ff"
+        ]
+      },
+      "simulated-soft": {
+        "role": "tertiary",
+        "displayName": "Overlay Violet Soft",
+        "canonical": "#ebe7f7",
+        "oklch": "oklch(93.6% 0.022 297)",
+        "dark": "#241f3e",
+        "cssVar": "--color-simulated-soft",
+        "tonalRamp": [
+          "#0b0a0f",
+          "#26242b",
+          "#43404a",
+          "#625f6b",
+          "#83808d",
+          "#a6a3ae",
+          "#cac7d1",
+          "#efedf4"
+        ]
+      },
+      "withheld": {
+        "role": "tertiary",
+        "displayName": "Hatch Grey",
+        "canonical": "#595d63",
+        "oklch": "oklch(47.7% 0.011 258)",
+        "dark": "#a3a9b0",
+        "cssVar": "--color-withheld",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232528",
+          "#3f4246",
+          "#5e6167",
+          "#7f8388",
+          "#a2a5aa",
+          "#c7c9cd",
+          "#edeff2"
+        ]
+      },
+      "withheld-soft": {
+        "role": "tertiary",
+        "displayName": "Hatch Grey Soft",
+        "canonical": "#e8e6e0",
+        "oklch": "oklch(92.5% 0.008 91)",
+        "dark": "#23292f",
+        "cssVar": "--color-withheld-soft",
+        "tonalRamp": [
+          "#0c0b09",
+          "#262522",
+          "#43423e",
+          "#63615c",
+          "#84827d",
+          "#a6a5a1",
+          "#cac9c6",
+          "#efeeec"
+        ]
+      },
+      "changed": {
+        "role": "tertiary",
+        "displayName": "Burnt Orange",
+        "canonical": "#a54a08",
+        "oklch": "oklch(51.8% 0.137 48)",
+        "dark": "#f2a368",
+        "cssVar": "--color-changed",
+        "tonalRamp": [
+          "#1d0200",
+          "#421500",
+          "#6c2d00",
+          "#984610",
+          "#be6838",
+          "#da916b",
+          "#f5ba9c",
+          "#ffe4ce"
+        ]
+      },
+      "changed-soft": {
+        "role": "tertiary",
+        "displayName": "Burnt Orange Soft",
+        "canonical": "#fbe8d8",
+        "oklch": "oklch(94.2% 0.030 63)",
+        "dark": "#38220f",
+        "cssVar": "--color-changed-soft",
+        "tonalRamp": [
+          "#0f0a06",
+          "#2b231c",
+          "#4b4036",
+          "#6d5e52",
+          "#8f7f72",
+          "#b0a297",
+          "#d2c7be",
+          "#f5ede6"
+        ]
+      },
+      "waiting": {
+        "role": "tertiary",
+        "displayName": "Ochre",
+        "canonical": "#7a5300",
+        "oklch": "oklch(47.3% 0.099 77)",
+        "dark": "#ebc46e",
+        "cssVar": "--color-waiting",
+        "tonalRamp": [
+          "#140800",
+          "#342100",
+          "#583c08",
+          "#7e5a1a",
+          "#a17b3f",
+          "#bf9f70",
+          "#dfc59f",
+          "#feecd0"
+        ]
+      },
+      "waiting-soft": {
+        "role": "tertiary",
+        "displayName": "Ochre Soft",
+        "canonical": "#fbf0d2",
+        "oklch": "oklch(95.6% 0.041 90)",
+        "dark": "#2c2410",
+        "cssVar": "--color-waiting-soft",
+        "tonalRamp": [
+          "#0e0b04",
+          "#292518",
+          "#48412f",
+          "#696149",
+          "#8b8269",
+          "#aca590",
+          "#cfc9b8",
+          "#f3eee2"
+        ]
+      },
+      "waiting-rule": {
+        "role": "tertiary",
+        "displayName": "Ochre Rule",
+        "canonical": "#d9a83a",
+        "oklch": "oklch(75.8% 0.135 84)",
+        "dark": "#7d6328",
+        "cssVar": "--color-waiting-rule",
+        "tonalRamp": [
+          "#160700",
+          "#372000",
+          "#5b3b00",
+          "#825900",
+          "#a57a03",
+          "#c39f56",
+          "#e2c58e",
+          "#ffecc4"
+        ]
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Focus",
+        "canonical": "#0a5f9e",
+        "oklch": "oklch(47.4% 0.125 248)",
+        "dark": "#8cc4ef",
+        "cssVar": "--color-focus",
+        "tonalRamp": [
+          "#000b20",
+          "#002646",
+          "#0d4471",
+          "#21659f",
+          "#4587c3",
+          "#75aadd",
+          "#a4cef7",
+          "#d4f2ff"
+        ]
+      },
+      "selection": {
+        "role": "neutral",
+        "displayName": "Selection",
+        "canonical": "#cbe0f2",
+        "oklch": "oklch(89.7% 0.033 244)",
+        "dark": "#1f4566",
+        "cssVar": "--color-selection",
+        "tonalRamp": [
+          "#060c11",
+          "#1d262e",
+          "#37444f",
+          "#536472",
+          "#738594",
+          "#98a7b4",
+          "#bfcbd5",
+          "#e7f0f7"
+        ]
+      },
+      "brand": {
+        "role": "brand",
+        "displayName": "Factory Magenta",
+        "canonical": "#c026d3",
+        "oklch": "oklch(59.1% 0.257 323)",
+        "dark": "#c026d3",
+        "cssVar": "--color-brand",
+        "tonalRamp": [
+          "#1d0024",
+          "#44004d",
+          "#6e007b",
+          "#9b00ac",
+          "#c03cd1",
+          "#dc75ea",
+          "#f8a6ff",
+          "#ffd7ff"
+        ]
+      },
+      "brand-ink": {
+        "role": "brand",
+        "displayName": "Factory Magenta Ink",
+        "canonical": "#ffffff",
+        "oklch": "oklch(100.0% 0.000 90)",
+        "dark": "#ffffff",
+        "cssVar": "--color-brand-ink",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "scrim": {
+        "role": "neutral",
+        "displayName": "Scrim",
+        "canonical": "rgba(16, 24, 32, 0.45)",
+        "dark": "rgba(0, 0, 0, 0.6)",
+        "cssVar": "--color-scrim"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page title, one per page."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Title of the selected recommendation."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headings inside a page."
+      },
+      "body-lead": {
+        "displayName": "Body lead",
+        "purpose": "Summary of the selected recommendation."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Everything else. Paragraphs stop at 72ch."
+      },
+      "body-small": {
+        "displayName": "Body small",
+        "purpose": "Meta lines, table heads, status words, captions."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase printed markings, rail group labels, speaker labels."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Ids, logs and code only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "raised",
+        "value": "0 1px 2px rgba(22, 50, 74, 0.08), 0 2px 8px rgba(22, 50, 74, 0.06)",
+        "dark": "0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.3)",
+        "purpose": "Under the selected ranked row and the recommendation detail pane only."
+      },
+      {
+        "name": "overlay",
+        "value": "0 8px 32px rgba(16, 24, 32, 0.28)",
+        "dark": "0 8px 32px rgba(0, 0, 0, 0.6)",
+        "purpose": "The rail when it slides over the page on narrow screens."
+      }
+    ],
+    "motion": [
+      {
+        "name": "fast",
+        "value": "120ms",
+        "purpose": "Hover and border colour changes on controls, rows and nav items."
+      },
+      {
+        "name": "base",
+        "value": "180ms",
+        "purpose": "The rail sliding in on narrow screens."
+      },
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The one easing curve. Reduced motion sets every duration to zero."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "960px",
+        "purpose": "At or below: one column, top bar with Menu, rail as an overlay. Applied through data-viewport on the root."
+      }
+    ],
+    "sizes": {
+      "rail": "248px",
+      "content": "1280px",
+      "measure": "72ch",
+      "control": "32px",
+      "controlSmall": "26px",
+      "mark": "10px",
+      "thumbWidth": "148px",
+      "thumbHeight": "96px",
+      "route": "2px",
+      "waypoint": "9px",
+      "target": "26px"
+    },
+    "chart": {
+      "light": {
+        "surface": "#fcfbf8",
+        "ink": "#1a1e22",
+        "ink2": "#454b53",
+        "muted": "#6c7178",
+        "grid": "#e3dfd4",
+        "axis": "#c4bdac",
+        "border": "#dcd7ca",
+        "series1": "#0a5f9e"
+      },
+      "dark": {
+        "surface": "#182028",
+        "ink": "#e6e9ec",
+        "ink2": "#b8bfc7",
+        "muted": "#8d96a0",
+        "grid": "#26303a",
+        "axis": "#36424e",
+        "border": "#28323c",
+        "series1": "#62aee8"
+      }
+    },
+    "alternativeThemes": [
+      {
+        "file": "web/public/themes/slate.json",
+        "name": "Slate",
+        "note": "Cool greys, a light rail, teal actions and square corners. Same keys, so the same rules apply."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Default action. Sheet fill, hairline border, 4px corners.",
+      "html": "<button class=\"ds-btn\">Agree</button>",
+      "css": ".ds-btn { min-height: var(--size-control); padding: var(--space-1) var(--space-3); border: var(--border-hairline) solid var(--color-rule-strong); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-ink); font: inherit; font-weight: var(--weight-medium); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease); } .ds-btn:hover { background: var(--color-sunken); border-color: var(--color-ink3); } .ds-btn:active { background: var(--color-rule); } .ds-btn:focus-visible { outline: var(--border-focus) solid var(--color-focus); outline-offset: var(--space-half); }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action in a form. Water Blue fill.",
+      "html": "<button class=\"ds-btn-primary\">Start research</button>",
+      "css": ".ds-btn-primary { min-height: var(--size-control); padding: var(--space-1) var(--space-3); border: var(--border-hairline) solid var(--color-accent); border-radius: var(--radius-md); background: var(--color-accent); color: var(--color-accent-ink); font: inherit; font-weight: var(--weight-medium); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease); } .ds-btn-primary:hover { background: var(--color-accent-hover); border-color: var(--color-accent-hover); } .ds-btn-primary:focus-visible { outline: var(--border-focus) solid var(--color-focus); outline-offset: var(--space-half); }"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Text and search inputs. Sheet fill, Rule Strong border.",
+      "html": "<input class=\"ds-input\" type=\"search\" placeholder=\"Search titles and summaries\">",
+      "css": ".ds-input { min-height: var(--size-control); width: 100%; padding: var(--space-1) var(--space-2); border: var(--border-hairline) solid var(--color-rule-strong); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-ink); font: inherit; transition: border-color var(--motion-fast) var(--motion-ease); } .ds-input::placeholder { color: var(--color-ink3); } .ds-input:hover { border-color: var(--color-ink3); } .ds-input:focus-visible { outline: var(--border-focus) solid var(--color-focus); outline-offset: var(--space-half); }"
+    },
+    {
+      "name": "Segmented Filter",
+      "kind": "chip",
+      "refersTo": "segmented-option",
+      "description": "List filters and colour mode. The pressed option fills Water Blue.",
+      "html": "<div class=\"ds-seg\" role=\"group\"><button aria-pressed=\"true\">All (144)</button><button aria-pressed=\"false\">Verified (73)</button><button aria-pressed=\"false\">Not verified (71)</button></div>",
+      "css": ".ds-seg { display: inline-flex; border: var(--border-hairline) solid var(--color-rule-strong); border-radius: var(--radius-md); overflow: hidden; } .ds-seg button { border: 0; border-radius: 0; min-height: var(--size-control-small); padding: var(--space-1) var(--space-3); font: inherit; font-size: var(--text-sm); background: var(--color-surface); color: var(--color-ink2); cursor: pointer; } .ds-seg button + button { border-left: var(--border-hairline) solid var(--color-rule-strong); } .ds-seg button:hover { background: var(--color-sunken); } .ds-seg button[aria-pressed=\"true\"] { background: var(--color-accent); color: var(--color-accent-ink); } .ds-seg button:focus-visible { outline: var(--border-focus) solid var(--color-focus); outline-offset: calc(var(--border-focus) * -1); }"
+    },
+    {
+      "name": "Rail Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Grouped page links on the sheet-blue rail.",
+      "html": "<nav class=\"ds-rail\"><div class=\"ds-rail-label\">Answer</div><a href=\"#\" aria-current=\"page\">Recommendations</a><div class=\"ds-rail-label\">Evidence</div><a href=\"#\">Findings</a><a href=\"#\">Competitors</a></nav>",
+      "css": ".ds-rail { display: grid; gap: 0; width: var(--size-rail); padding: var(--space-4) var(--space-3); background: var(--color-rail); color: var(--color-rail-ink); } .ds-rail-label { font-size: var(--text-xs); font-weight: var(--weight-bold); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--color-rail-muted); padding: var(--space-3) var(--space-2) var(--space-1); } .ds-rail a { display: block; padding: var(--space-half) var(--space-2); min-height: var(--size-target); border-radius: var(--radius-md); color: var(--color-rail-ink); text-decoration: none; transition: background var(--motion-fast) var(--motion-ease); } .ds-rail a:hover { background: var(--color-rail-active); } .ds-rail a[aria-current=\"page\"] { background: var(--color-rail-active); color: var(--color-rail-active-ink); font-weight: var(--weight-bold); } .ds-rail a:focus-visible { outline: var(--border-focus) solid var(--color-rail-ink); outline-offset: var(--space-half); }"
+    },
+    {
+      "name": "Ranked Row",
+      "kind": "custom",
+      "refersTo": "rec-row-current",
+      "description": "A row in the ranked list. Only the selected row lifts.",
+      "html": "<ol class=\"ds-rank\"><li class=\"current\"><a href=\"#\"><span class=\"r\">1</span><span class=\"t\">Drop REFRAME as the app name<span class=\"m\"><span class=\"ds-st v\">verified</span> 5 findings</span></span><span class=\"p\">4.53</span></a></li><li><a href=\"#\"><span class=\"r\">2</span><span class=\"t\">Keep the custom-firmware path out of public view<span class=\"m\"><span class=\"ds-st u\">unverified</span> 8 findings</span></span><span class=\"p\">4.35</span></a></li></ol>",
+      "css": ".ds-rank { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-half); font-variant-numeric: tabular-nums; } .ds-rank a { display: grid; grid-template-columns: var(--space-6) minmax(0, 1fr) auto; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); border: var(--border-hairline) solid transparent; color: var(--color-ink2); text-decoration: none; transition: background var(--motion-fast) var(--motion-ease); } .ds-rank a:hover { background: var(--color-surface); color: var(--color-ink); } .ds-rank .current a { background: var(--color-surface); border-color: var(--color-rule-strong); color: var(--color-ink); box-shadow: var(--shadow-raised); } .ds-rank .r { font-weight: var(--weight-bold); color: var(--color-ink3); text-align: right; } .ds-rank .current .r { color: var(--color-accent); } .ds-rank .t { display: grid; gap: var(--space-half); font-weight: var(--weight-medium); line-height: var(--leading-tight); } .ds-rank .current .t { font-weight: var(--weight-bold); } .ds-rank .m { display: flex; gap: var(--space-3); font-size: var(--text-xs); font-weight: var(--weight-regular); color: var(--color-ink3); } .ds-rank .p { font-weight: var(--weight-bold); color: var(--color-ink); } .ds-st { display: inline-flex; align-items: center; gap: var(--space-1); } .ds-st.v { color: var(--color-verified); } .ds-st.u { color: var(--color-unverified); } .ds-st.v::before { content: ''; display: inline-block; flex: none; width: var(--size-mark); height: var(--size-mark); background: currentColor; -webkit-mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='4.5'/%3E%3C/svg%3E\") center / contain no-repeat; mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='4.5'/%3E%3C/svg%3E\") center / contain no-repeat; } .ds-st.u::before { content: ''; display: inline-block; flex: none; width: var(--size-mark); height: var(--size-mark); background: currentColor; -webkit-mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='3.8' fill='none' stroke='%23000' stroke-width='1.4' stroke-dasharray='2 1.6'/%3E%3C/svg%3E\") center / contain no-repeat; mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='3.8' fill='none' stroke='%23000' stroke-width='1.4' stroke-dasharray='2 1.6'/%3E%3C/svg%3E\") center / contain no-repeat; } .ds-rank a:focus-visible { outline: var(--border-focus) solid var(--color-focus); outline-offset: var(--space-half); }"
+    },
+    {
+      "name": "Surveyed Route",
+      "kind": "custom",
+      "refersTo": "rec-detail",
+      "description": "Signature. The evidence trail: solid past a verified waypoint, dashed past any other.",
+      "html": "<ol class=\"ds-route\"><li class=\"v\"><div class=\"c\">USPTO search returned 20 live records in class 9/42.</div><div class=\"m\">verified, 3 evidence items</div></li><li class=\"u\"><div class=\"c\">Store search shows a direct title clash.</div><div class=\"m\">unverified, 2 evidence items</div></li><li class=\"v\"><div class=\"c\">The owner brief confirms no trademark search was done.</div><div class=\"m\">verified, 1 evidence item</div></li></ol>",
+      "css": ".ds-route { list-style: none; margin: 0; padding: 0; } .ds-route li { position: relative; padding: 0 0 var(--space-4) var(--space-6); color: var(--color-ink3); } .ds-route li::before { content: ''; position: absolute; left: 0; top: var(--space-1); width: var(--size-waypoint); height: var(--size-waypoint); background: currentColor; -webkit-mask: var(--shape) center / contain no-repeat; mask: var(--shape) center / contain no-repeat; } .ds-route li.v::before { color: var(--color-verified); --shape: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='4.5'/%3E%3C/svg%3E\"); } .ds-route li.u::before { color: var(--color-unverified); --shape: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='3.8' fill='none' stroke='%23000' stroke-width='1.4' stroke-dasharray='2 1.6'/%3E%3C/svg%3E\"); } .ds-route li::after { content: ''; position: absolute; left: calc((var(--size-waypoint) - var(--size-route)) / 2); top: calc(var(--space-1) + var(--size-waypoint) + var(--space-half)); bottom: var(--space-half); border-left: var(--size-route) dashed var(--color-rule-strong); } .ds-route li.v::after { border-left-style: solid; border-left-color: var(--color-ink3); } .ds-route li:last-child::after { display: none; } .ds-route .c { color: var(--color-ink); max-width: var(--size-measure); } .ds-route .m { margin-top: var(--space-1); font-size: var(--text-sm); }"
+    },
+    {
+      "name": "Simulated Tag",
+      "kind": "chip",
+      "refersTo": "tag-simulated",
+      "description": "Marks a persona or stakeholder reaction. Diamond mark plus word.",
+      "html": "<span class=\"ds-tag\">screenshot</span> <span class=\"ds-tag ds-sim\">simulated</span>",
+      "css": ".ds-tag { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; font-size: var(--text-xs); line-height: var(--leading-tight); padding: var(--space-half) var(--space-2); border: var(--border-hairline) solid var(--color-rule-strong); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-ink2); } .ds-tag.ds-sim { color: var(--color-simulated); background: var(--color-simulated-soft); border-color: var(--color-simulated); } .ds-tag.ds-sim::before { content: ''; display: inline-block; flex: none; width: var(--size-mark); height: var(--size-mark); background: currentColor; -webkit-mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0.5L9.5 5 5 9.5 0.5 5z'/%3E%3C/svg%3E\") center / contain no-repeat; mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0.5L9.5 5 5 9.5 0.5 5z'/%3E%3C/svg%3E\") center / contain no-repeat; }"
+    },
+    {
+      "name": "Waiting On You",
+      "kind": "card",
+      "refersTo": "waiting-strip",
+      "description": "Requests the owner must answer, at the top of every page.",
+      "html": "<section class=\"ds-wait\"><h3>Waiting on you</h3><div class=\"ds-req\">An agent needs a login for the App Store search. <button class=\"ds-btn-primary\">Answer</button></div></section>",
+      "css": ".ds-wait { background: var(--color-waiting-soft); border: var(--border-hairline) solid var(--color-waiting-rule); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); } .ds-wait h3 { margin: 0 0 var(--space-2); color: var(--color-waiting); display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); } .ds-wait h3::before { content: ''; display: inline-block; flex: none; width: var(--size-mark); height: var(--size-mark); background: currentColor; -webkit-mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='1.2' y='1.2' width='7.6' height='7.6' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3Crect x='3.6' y='3.6' width='2.8' height='2.8'/%3E%3C/svg%3E\") center / contain no-repeat; mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='1.2' y='1.2' width='7.6' height='7.6' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3Crect x='3.6' y='3.6' width='2.8' height='2.8'/%3E%3C/svg%3E\") center / contain no-repeat; } .ds-req { border-top: var(--border-hairline) solid var(--color-waiting-rule); padding: var(--space-3) 0 var(--space-1); color: var(--color-ink); }"
+    },
+    {
+      "name": "Simulated Zone",
+      "kind": "card",
+      "refersTo": "simulated-zone",
+      "description": "Persona and stakeholder reactions, held apart from evidence.",
+      "html": "<section class=\"ds-simzone\"><h3>Persona reactions</h3><p>A simulated reaction from a persona. Not evidence.</p></section>",
+      "css": ".ds-simzone { background: var(--color-simulated-soft); border: var(--border-hairline) dashed var(--color-simulated); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); color: var(--color-ink); } .ds-simzone h3 { margin: 0; color: var(--color-simulated); display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); } .ds-simzone h3::before { content: ''; display: inline-block; flex: none; width: var(--size-mark); height: var(--size-mark); background: currentColor; -webkit-mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0.5L9.5 5 5 9.5 0.5 5z'/%3E%3C/svg%3E\") center / contain no-repeat; mask: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M5 0.5L9.5 5 5 9.5 0.5 5z'/%3E%3C/svg%3E\") center / contain no-repeat; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Survey Sheet",
+    "overview": "A workspace reads like a surveyed map sheet of the business. The ranked recommendations are the sheet itself. Every claim on it can be walked back along a surveyed route to its findings and their evidence. The look is a printed map: warm paper, near-black ink, a deep sheet-blue rail down the left, hairline rules, and a legend that keys every mark.\n\nDensity is high and calm. Lists are rows divided by hairlines, not stacks of boxed cards. Type carries the hierarchy, so chrome stays thin. Figures sit right-aligned in tabular numerals. Colour is used the way a map uses it: water blue for things you can act on, woodland green for verified, contour amber for unverified and changed, survey red for failed, overlay violet for anything simulated, and hatched grey for withheld. Each of those states also has its own printed shape, so no state depends on colour.\n\nThe system refuses the category default of a flat tab strip over white cards with a blue accent. Navigation is a grouped rail, the answer is a two-pane sheet, and the selected item is the one route that burns brightest while the rest of the list recedes.",
+    "keyCharacteristics": [
+      "Warm paper ground with one slightly lighter surface and one sunken tone.",
+      "A dark sheet-blue rail holds navigation, workspace name and the legend.",
+      "Every marking pairs a shape with a word. Colour is the third signal, never the only one.",
+      "Hairline rules and a 4px grid. Small radii (2px to 6px).",
+      "Humanist sans at small sizes, tabular figures everywhere, mono only for ids, logs and code.",
+      "Light and dark schemes from the same theme file, chosen by the system or the owner."
+    ],
+    "rules": [
+      {
+        "name": "The Map Colour Rule",
+        "body": "Each hue has one meaning across the whole app. Blue is action, green is verified, amber is unverified, red is failed, violet is simulated, grey is withheld. Do not borrow a marking hue for decoration or for a different meaning.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Mark Of Identity Rule",
+        "body": "Factory Magenta is the brand mark and nothing else. It never becomes an accent, a link or a state.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "The whole app sets `tabular-nums`. Numbers in a column (priority, ratings, counts) sit right-aligned so they line up like a printed table.",
+        "section": "typography"
+      },
+      {
+        "name": "The Weight Not Size Rule",
+        "body": "The selected row turns bold. The answer group in the rail is bold. Emphasis comes from weight on the same small size, not from bigger type.",
+        "section": "typography"
+      },
+      {
+        "name": "The Columns Never Move Rule",
+        "body": "A state change restyles a row in place. Rows do not reorder, jump or animate on selection.",
+        "section": "layout"
+      },
+      {
+        "name": "The One Lifted Sheet Rule",
+        "body": "At most one row and its detail pane are raised at a time. Everything else lies flat on the paper.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** take every value from a theme variable. A new value goes into the theme JSON first (`docs/ui/theming.md`), then into the stylesheet as `var(--...)`.",
+      "**Do** pair every state with its mark shape and its word. Add a new marking to the legend in `Legend.tsx` and give it a shape of its own.",
+      "**Do** keep lists as rows split by 1px hairlines, with numbers right-aligned in tabular figures.",
+      "**Do** keep simulated reactions inside an Overlay Violet zone or tag, apart from evidence.",
+      "**Do** use the Raised shadow only on the selected row and the detail pane being read.",
+      "**Do** keep the 2px Water Blue focus outline on everything focusable, and Rail Ink focus inside the rail.",
+      "**Do** check both schemes (light and dark) and the narrow layout at 960px and below."
+    ],
+    "donts": [
+      "**Don't** write a literal colour or length in `styles.css`. The theme contract test fails on it.",
+      "**Don't** tell a state by colour alone, and don't give two markings the same shape.",
+      "**Don't** style unverified, simulated or withheld work like verified work.",
+      "**Don't** wrap list items in boxed cards with their own shadows. Only the selected row lifts.",
+      "**Don't** use Factory Magenta anywhere but the brand mark.",
+      "**Don't** use a marking hue for decoration or for a second meaning.",
+      "**Don't** reorder or animate rows when the selection or a state changes.",
+      "**Don't** set prose in mono. Mono is for ids, logs and code."
+    ]
+  }
+}

@@ -37,7 +37,6 @@ export function Flows({ wsId }: { wsId: string }) {
 
   return (
     <div className="flows">
-      <h2>Flows</h2>
       <p className="muted">
         How each company handles the jobs people come to do (signing up, signing in, paying…): walked step by step, checked against a checklist,
         and ranked.
@@ -45,7 +44,7 @@ export function Flows({ wsId }: { wsId: string }) {
       {ft.error && <div className="error">{ft.error}</div>}
       <div className="flows-layout">
         <aside>
-          <h3>Flow types</h3>
+          <h2>Flow types</h2>
           {!ft.loading && ft.types.length === 0 && <p className="small muted">No flow types yet: they appear when research walks the flows.</p>}
           <ul className="plain">
             {ft.types.map((t) => (
@@ -142,7 +141,7 @@ function Ranking({
 
   return (
     <div className="flow-ranking">
-      <h3>{r.flowType.name}</h3>
+      <h2>{r.flowType.name}</h2>
       {r.flowType.definition && <div className="small muted">{r.flowType.definition}</div>}
       <div className="row wrap">
         {r.personas.length > 0 && (
@@ -270,7 +269,7 @@ function Ranking({
       ))}
       {r.overrides.length > 0 && (
         <section>
-          <h4>Your rulings</h4>
+          <h3>Your rulings</h3>
           <OverrideList overrides={r.overrides} actions={fr} />
         </section>
       )}

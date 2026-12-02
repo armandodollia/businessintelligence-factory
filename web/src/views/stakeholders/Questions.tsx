@@ -16,7 +16,7 @@ export function Questions({ s }: { s: S }) {
   return (
     <section className="pending" aria-label="questions for you">
       <div className="row">
-        <h3>{questionsHeading(s.groups)}</h3>
+        <h2>{questionsHeading(s.groups)}</h2>
         <button type="button" disabled={s.busy} onClick={() => void s.skipAll()}>
           Skip all
         </button>

@@ -16,7 +16,7 @@ export function FlowProposals({ ft, onDecided }: { ft: Types; onDecided: () => v
   const n = flowTypes.length + checklists.length;
   return (
     <section className="flow-proposals">
-      <h3>Waiting on you ({n})</h3>
+      <h2>Waiting on you ({n})</h2>
       {n === 0 && <p className="small muted">Nothing to decide.</p>}
       {ft.actionError && <div className="error">{ft.actionError}</div>}
       {ft.notice && <div className="small">{ft.notice}</div>}

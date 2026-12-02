@@ -1,18 +1,22 @@
 import { shortDate } from '../logic/format.js';
 import { useForm, useRequests } from '../logic/hooks.js';
-import { isWithheld, WITHHELD_TEXT } from '../logic/stakeholders.js';
+import { isWithheld } from '../logic/stakeholders.js';
 import type { UserRequest } from '../logic/types.js';
 import { EscalationRow } from './EscalationRow.js';
+import { Withheld } from './Withheld.js';
+
+/** The banner's id: the rail's "Waiting on you" button scrolls to it. */
+export const WAITING_ID = 'waiting-on-you';
 
 /** Prominent banner of agent requests waiting on the user (register / login / captcha / approval). */
 export function PendingRequests({ wsId }: { wsId: string }) {
   const { pending, resolve, answerEscalation, resolving, error } = useRequests(wsId);
   if (pending.length === 0 && !error) return null;
   return (
-    <section className="pending" aria-live="polite">
-      <h3>
+    <section id={WAITING_ID} className="pending" aria-live="polite" tabIndex={-1}>
+      <h2>
         Waiting on you ({pending.length})
-      </h3>
+      </h2>
       {error && <div className="error">{error}</div>}
       {pending.map((r) =>
         r.kind === 'escalation' ? (
@@ -40,7 +44,7 @@ function RequestRow(props: {
         <span className="tag strong">{r.kind}</span> {r.site && <b>{r.site}</b>}{' '}
         <span className="muted">{shortDate(r.createdAt)}</span>
       </div>
-      <div className="request-details">{isWithheld(r) ? WITHHELD_TEXT : r.details}</div>
+      <div className="request-details">{isWithheld(r) ? <Withheld /> : r.details}</div>
       <div className="row">
         <input
           placeholder={isApproval ? 'note (optional)' : 'what you did / notes (optional)'}

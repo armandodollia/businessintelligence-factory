@@ -458,6 +458,7 @@ export function useInterview(wsId: string | null | undefined) {
 
 const MAX_LIVE_EVENTS = 500;
 
+
 export function useResearch(wsId: string | null | undefined) {
   const runs = useResource(`runs:${wsId ?? ''}`, wsId ? () => api.listRuns(wsId) : null);
   const [selected, setSelected] = useState<string | null>(null);

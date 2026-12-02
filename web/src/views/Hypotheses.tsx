@@ -13,7 +13,7 @@ export function Hypotheses({ wsId }: { wsId: string }) {
   if (h.hypotheses.length === 0 && !h.error) return null;
   return (
     <section>
-      <h3>Symptom hypotheses ({h.hypotheses.length})</h3>
+      <h2>Symptom hypotheses ({h.hypotheses.length})</h2>
       {h.error && <div className="error">{h.error}</div>}
       {h.actionError && <div className="error">{h.actionError}</div>}
       {h.hypotheses.map((x) => (

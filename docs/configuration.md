@@ -93,7 +93,7 @@ in the example file. See [research-pipeline.md](research-pipeline.md#action-poli
 | Key | Meaning | Default |
 |---|---|---|
 | `personaWeight` | weight of simulated persona feedback in priority | 0 |
-| `weights` | weights of the recommendation criteria in priority (edited on the Strategy page) | `{}` |
+| `weights` | weights of the recommendation criteria in priority (edited on the Recommendations page) | `{}` |
 
 ### `server`, `dataDir`
 

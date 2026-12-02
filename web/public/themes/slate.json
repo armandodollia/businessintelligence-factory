@@ -1,0 +1,206 @@
+{
+  "name": "Slate",
+  "description": "Cool greys, a light rail, teal actions and square corners. An alternative that proves the theme file drives everything.",
+  "tokens": {
+    "font": {
+      "sans": "\"Helvetica Neue\", Helvetica, Arial, system-ui, sans-serif",
+      "mono": "ui-monospace, \"SF Mono\", Menlo, Consolas, monospace"
+    },
+    "text": {
+      "xs": "0.6875rem",
+      "sm": "0.75rem",
+      "base": "0.875rem",
+      "md": "1rem",
+      "lg": "1.125rem",
+      "xl": "1.375rem",
+      "2xl": "1.75rem"
+    },
+    "leading": {
+      "tight": "1.25",
+      "base": "1.5",
+      "loose": "1.65"
+    },
+    "weight": {
+      "regular": "400",
+      "medium": "500",
+      "bold": "700"
+    },
+    "tracking": {
+      "caps": "0.06em",
+      "title": "-0.01em"
+    },
+    "space": {
+      "1": "4px",
+      "2": "8px",
+      "3": "12px",
+      "4": "16px",
+      "5": "20px",
+      "6": "24px",
+      "8": "32px",
+      "10": "40px",
+      "12": "48px",
+      "half": "2px"
+    },
+    "radius": {
+      "sm": "0px",
+      "md": "0px",
+      "lg": "0px",
+      "round": "999px"
+    },
+    "border": {
+      "hairline": "1px",
+      "thick": "2px",
+      "focus": "2px"
+    },
+    "size": {
+      "rail": "232px",
+      "content": "1280px",
+      "measure": "72ch",
+      "control": "32px",
+      "controlSmall": "26px",
+      "mark": "10px",
+      "thumbWidth": "148px",
+      "thumbHeight": "96px",
+      "inputNarrow": "5.5em",
+      "inputLabel": "8em",
+      "listPane": "minmax(300px, 2fr)",
+      "detailPane": "minmax(0, 3fr)",
+      "sidePane": "minmax(200px, 248px)",
+      "flowStep": "220px",
+      "flowStepMax": "280px",
+      "chartHeight": "120px",
+      "chartMin": "280px",
+      "kpiMin": "150px",
+      "logHeight": "420px",
+      "priorityBar": "56px",
+      "route": "2px",
+      "waypoint": "9px",
+      "screen": "100dvh",
+      "target": "26px",
+      "search": "240px",
+      "cellMin": "96px",
+      "chartDot": "4px",
+      "chartHit": "10px"
+    },
+    "breakpoint": {
+      "narrow": "960px"
+    },
+    "motion": {
+      "fast": "120ms",
+      "base": "180ms",
+      "ease": "cubic-bezier(0.4, 0, 0.2, 1)"
+    }
+  },
+  "schemes": {
+    "light": {
+      "color": {
+        "paper": "#f3f4f6",
+        "surface": "#ffffff",
+        "sunken": "#e7e9ed",
+        "ink": "#16181d",
+        "ink2": "#40454f",
+        "ink3": "#5d636e",
+        "rule": "#d6d9df",
+        "ruleStrong": "#868c97",
+        "rail": "#e4e7ec",
+        "railInk": "#1f242c",
+        "railMuted": "#555c68",
+        "railActive": "#ffffff",
+        "railActiveInk": "#0b6e69",
+        "railRule": "#cfd3da",
+        "accent": "#0b6e69",
+        "accentHover": "#085752",
+        "accentInk": "#ffffff",
+        "accentSoft": "#dcefed",
+        "verified": "#2c6a37",
+        "unverified": "#875a00",
+        "unverifiedSoft": "#f8edd5",
+        "failed": "#b0261d",
+        "failedSoft": "#f8e2df",
+        "simulated": "#5a45ad",
+        "simulatedSoft": "#ebe7f7",
+        "withheld": "#595d63",
+        "withheldSoft": "#e8e6e0",
+        "changed": "#a54a08",
+        "changedSoft": "#fbe8d8",
+        "waiting": "#7a5300",
+        "waitingSoft": "#fbf0d2",
+        "waitingRule": "#d9a83a",
+        "focus": "#0b6e69",
+        "selection": "#c8e6e3",
+        "scrim": "rgba(16, 24, 32, 0.45)",
+        "brand": "#c026d3",
+        "brandInk": "#ffffff"
+      },
+      "chart": {
+        "surface": "#ffffff",
+        "ink": "#1a1e22",
+        "ink2": "#454b53",
+        "muted": "#6c7178",
+        "grid": "#e4e6ea",
+        "axis": "#c3c7cf",
+        "border": "#d6d9df",
+        "series1": "#0b6e69"
+      },
+      "shadow": {
+        "raised": "0 1px 2px rgba(22, 50, 74, 0.08), 0 2px 8px rgba(22, 50, 74, 0.06)",
+        "overlay": "0 8px 32px rgba(16, 24, 32, 0.28)"
+      }
+    },
+    "dark": {
+      "color": {
+        "paper": "#101215",
+        "surface": "#171a1f",
+        "sunken": "#0b0c0f",
+        "ink": "#e6e9ec",
+        "ink2": "#b8bfc7",
+        "ink3": "#939ca6",
+        "rule": "#28323c",
+        "ruleStrong": "#626b77",
+        "rail": "#1b1f25",
+        "railInk": "#d7dbe1",
+        "railMuted": "#8e96a2",
+        "railActive": "#262c34",
+        "railActiveInk": "#5fd0c6",
+        "railRule": "#262b32",
+        "accent": "#5fd0c6",
+        "accentHover": "#8fe0d8",
+        "accentInk": "#04201e",
+        "accentSoft": "#123331",
+        "verified": "#7cc487",
+        "unverified": "#e2b75c",
+        "unverifiedSoft": "#33280f",
+        "failed": "#f2827a",
+        "failedSoft": "#3a1a18",
+        "simulated": "#b3a6f2",
+        "simulatedSoft": "#241f3e",
+        "withheld": "#a3a9b0",
+        "withheldSoft": "#23292f",
+        "changed": "#f2a368",
+        "changedSoft": "#38220f",
+        "waiting": "#ebc46e",
+        "waitingSoft": "#2c2410",
+        "waitingRule": "#7d6328",
+        "focus": "#5fd0c6",
+        "selection": "#174542",
+        "scrim": "rgba(0, 0, 0, 0.6)",
+        "brand": "#c026d3",
+        "brandInk": "#ffffff"
+      },
+      "chart": {
+        "surface": "#171a1f",
+        "ink": "#e6e9ec",
+        "ink2": "#b8bfc7",
+        "muted": "#8d96a0",
+        "grid": "#26303a",
+        "axis": "#36424e",
+        "border": "#28323c",
+        "series1": "#5fd0c6"
+      },
+      "shadow": {
+        "raised": "0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.3)",
+        "overlay": "0 8px 32px rgba(0, 0, 0, 0.6)"
+      }
+    }
+  }
+}

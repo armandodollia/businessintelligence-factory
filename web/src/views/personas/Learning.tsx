@@ -25,7 +25,7 @@ function Block({ entry, l }: { entry: PersonaLearningEntry; l: L }) {
   const signals = l.signalsOf(entry.personaId);
   return (
     <section className="learning" aria-label={`what the tool has learned about ${entry.personaId}`}>
-      <h4>What the tool has learned</h4>
+      <h3>What the tool has learned</h3>
       <p className="small muted">From your reactions to this persona's simulated judgements; changes only in the weekly retro, and only when you accept them.</p>
       <div>
         {reactionsLine(entry.gate)}{' '}

@@ -19,7 +19,7 @@ export function ChecklistPanel({ lists, typeName }: { lists: Lists; typeName: st
   const data = lists.checklists;
   return (
     <section className="flow-checklists">
-      <h4>Checklist</h4>
+      <h3>Checklist</h3>
       {lists.error && <div className="error">{lists.error}</div>}
       {lists.actionError && <div className="error">{lists.actionError}</div>}
       {lists.notice && <div className="small">{lists.notice}</div>}

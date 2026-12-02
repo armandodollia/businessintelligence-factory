@@ -30,7 +30,7 @@ Every criterion value on every item can be rated: agree, or disagree with your o
 the latest one is what the web app shows as your current rating (re-submitting an unchanged rating
 sends nothing).
 
-- **Priority** is a weighted combination of recommendation criteria. The Strategy page edits the
+- **Priority** is a weighted combination of recommendation criteria. The Recommendations page edits the
   weights and offers weights refit from your priority overrides (never auto-applied).
 - **Pushbacks.** Worker pushbacks are ratable too (criterion `pushback`, 0–1: how justified it was).
 - **Prompt patches.** The Decision log page proposes prompt patches per role from your
@@ -53,7 +53,7 @@ Recorded actions:
 - include overrides (findings, recommendations, personas, competitors, symptom hypotheses);
 - profile edits;
 - unit proposal accept / accept-with-edits / reject;
-- symptom hypothesis corrections (Findings & Evidence page);
+- symptom hypothesis corrections (Findings page);
 - request and escalation answers;
 - weight changes, prompt patch approvals and calibration reverts;
 - fact actions (scope change, retraction, accepting an unverified update).

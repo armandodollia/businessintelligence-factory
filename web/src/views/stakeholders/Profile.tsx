@@ -2,7 +2,7 @@ import { formatValue } from '../../logic/format.js';
 import type { useStakeholderPosition } from '../../logic/hooks.js';
 import { BASIS_LABELS, words } from '../../logic/stakeholders.js';
 import type { OpenStakeholderView } from '../../logic/types.js';
-import { EvidenceList } from '../EvidenceList.js';
+import { EvidenceDetails } from '../EvidenceList.js';
 
 type Profile = OpenStakeholderView['profile'];
 
@@ -37,10 +37,7 @@ export function ProfileTable({ profile, basis }: { profile: Profile; basis?: boo
             <td>{formatValue(f.confidence)}</td>
             {restsOn && <td>{f.basis ? BASIS_LABELS[f.basis] : ''}</td>}
             <td>
-              <details>
-                <summary>{f.evidence.length}</summary>
-                <EvidenceList ids={f.evidence} />
-              </details>
+              <EvidenceDetails ids={f.evidence} summary={f.evidence.length} />
             </td>
           </tr>
         ))}
@@ -61,11 +58,11 @@ export function Layers({ v, p }: { v: OpenStakeholderView; p: ReturnType<typeof 
   return (
     <>
       <section aria-label={`what we knew about ${v.id}`}>
-        <h4>What we knew</h4>
+        <h3>What we knew</h3>
         {p.internalProfile ? <ProfileTable profile={p.internalProfile} basis={false} /> : <p className="small muted">Nothing stored.</p>}
       </section>
       <section aria-label={`what is public about ${v.id}`}>
-        <h4>What is public</h4>
+        <h3>What is public</h3>
         {p.publicNotes.map((note) => (
           <p key={note} className="small muted">
             {note}

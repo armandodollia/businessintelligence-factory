@@ -1,10 +1,11 @@
 import { decisionCriteria, formatValue, shortDate, summarize } from '../logic/format.js';
-import { isWithheld, WITHHELD_TEXT } from '../logic/stakeholders.js';
+import { isWithheld } from '../logic/stakeholders.js';
 import { useCalibration, useDecisions, useExportSummary, useForm, usePromptPatch } from '../logic/hooks.js';
 import type { Decision, PatchRole } from '../logic/types.js';
 import { CriteriaRatings } from './CriterionRating.js';
 import { FeedbackLog } from './FeedbackLog.js';
 import { OutcomesTable } from './Outcomes.js';
+import { Withheld } from './Withheld.js';
 
 const KINDS: Decision['kind'][] = ['decision', 'review', 'pushback', 'task_proposal', 'persona_feedback', 'score', 'flow_verdicts'];
 
@@ -16,7 +17,6 @@ export function DecisionLog({ wsId }: { wsId: string }) {
 
   return (
     <div>
-      <h2>Decision log</h2>
       <div className="row">
         <label>
           Kind
@@ -91,7 +91,7 @@ export function DecisionLog({ wsId }: { wsId: string }) {
               </td>
               <td>
                 {isWithheld(d.payload) ? (
-                  <span className="muted">{WITHHELD_TEXT}</span>
+                  <Withheld />
                 ) : (
                   <details>
                     <summary>{summarize(d.payload, 140)}</summary>
@@ -111,7 +111,7 @@ export function DecisionLog({ wsId }: { wsId: string }) {
 
       <FeedbackLog wsId={wsId} />
 
-      <h3>Calibration</h3>
+      <h2>Calibration</h2>
       <p className="muted">Where your ratings disagree with the agents, per criterion.</p>
       {cal.error && <div className="error">{cal.error}</div>}
       {cal.report && (
@@ -178,7 +178,7 @@ function PromptPatchPanel({ wsId }: { wsId: string }) {
   const p = usePromptPatch(wsId);
   return (
     <section>
-      <h3>Prompt calibration patch</h3>
+      <h2>Prompt calibration patch</h2>
       <p className="muted">
         Builds a prompt appendix for one role from the ratings you disagreed with. Nothing is written until you apply it.
       </p>

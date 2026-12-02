@@ -13,7 +13,7 @@ export function CouncilTable({ taskId, wsId }: { taskId: string; wsId: string })
   const { view } = c;
   if (view.withheld) {
     const n = view.rounds.length;
-    return <div className="muted small">{`${n} council round${n === 1 ? '' : 's'}, withheld while this research is private.`}</div>;
+    return <div className="small withheld">{`${n} council round${n === 1 ? '' : 's'}, withheld while this research is private.`}</div>;
   }
   if (view.rounds.length === 0) return <div className="muted small">No council round is recorded for this task.</div>;
   const t = councilTable(view);

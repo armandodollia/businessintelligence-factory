@@ -15,7 +15,6 @@ export function Knowledge({ wsId }: { wsId: string }) {
   const k = useKnowledgeView(wsId);
   return (
     <div className="knowledge">
-      <h2>Knowledge</h2>
       <ScopeToggle k={k} />
       {k.stats && (
         <p className="muted small">
@@ -46,7 +45,7 @@ export function Knowledge({ wsId }: { wsId: string }) {
           {!k.itemId && !k.entityId && <p className="muted">Pick an entity or a search hit to see its card and evidence.</p>}
         </section>
         <section>
-          <h3>Entities ({k.entities.length})</h3>
+          <h2>Entities ({k.entities.length})</h2>
           {k.entitiesError && <div className="error">{k.entitiesError}</div>}
           <ul className="links">
             {k.entities.map((e) => (
@@ -112,9 +111,9 @@ function SearchResults({ k }: { k: View }) {
   const r = k.search!;
   return (
     <section>
-      <h3>
+      <h2>
         Results for “{r.query}” ({SCOPE_TEXT[r.scope]}){r.relaxed ? ' — no exact match, showing any-word matches' : ''}
-      </h3>
+      </h2>
       {r.hits.length === 0 && <p className="muted">no matches</p>}
       {r.hits.map((h) => (
         <Hit key={`${h.kind}:${h.id}`} h={h} open={() => k.openItem(h.id)} />
@@ -156,9 +155,9 @@ function EntityCard({ k }: { k: View }) {
   if (!c) return <div className="muted">loading…</div>;
   return (
     <div className="card">
-      <h3>
+      <h2>
         {c.entity?.name} <span className="tag">{c.entity?.kind}</span> {c.entity && <span className="muted small">home {c.entity.home}</span>}
-      </h3>
+      </h2>
       {c.entity?.upload && <Upload mark={{ upload: true }} />}
       <ul className="card-lines">
         {c.lines.map((l, i) => (
@@ -268,7 +267,7 @@ function MergeSuggestions({ k }: { k: View }) {
   if (!k.suggestions.length) return null;
   return (
     <section>
-      <h3>Merge suggestions ({k.suggestions.length})</h3>
+      <h2>Merge suggestions ({k.suggestions.length})</h2>
       {k.suggestions.map((s) => (
         <div key={s.id} className="card">
           “{s.entity.name}” <span className="tag">{s.entity.kind}</span> may be the same as “{s.candidate.name}” <span className="tag">{s.candidate.kind}</span>{' '}
@@ -290,9 +289,9 @@ function MergeSuggestions({ k }: { k: View }) {
 function FactList({ title, rows, k, action }: { title: string; rows: FactRow[]; k: View; action?: { label: string; run: (id: string) => void } }) {
   return (
     <section>
-      <h3>
+      <h2>
         {title} ({rows.length})
-      </h3>
+      </h2>
       {rows.length === 0 && <p className="muted">none</p>}
       {rows.map((f) => (
         <div key={f.id} className="card">
@@ -332,7 +331,7 @@ function Changes({ k }: { k: View }) {
   const changes = k.changes?.changes ?? [];
   return (
     <section>
-      <h3>Recent changes ({changes.length})</h3>
+      <h2>Recent changes ({changes.length})</h2>
       {changes.length === 0 && <p className="muted">nothing changed recently</p>}
       <ul className="links">
         {changes.map((c, i) => (
@@ -354,7 +353,7 @@ function changeText(c: Record<string, unknown>): string {
 function Storage({ k }: { k: View }) {
   return (
     <section>
-      <h3>Storage</h3>
+      <h2>Storage</h2>
       {!k.gcOpen && <button onClick={() => k.setGcOpen(true)}>Show storage report</button>}
       {k.gcError && <div className="error">{k.gcError}</div>}
       {k.gc && (

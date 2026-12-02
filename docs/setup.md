@@ -27,7 +27,7 @@ and start the server. For every configuration key, see [configuration.md](config
 |---|---|
 | `npm start` | API + harness MCP + built web app on `http://127.0.0.1:4317` |
 | `npm run dev` | same, restarting on source changes |
-| `npm run web` | Vite dev server for the web app (proxies `/api` and `/mcp` to port 4317); run alongside `npm start` |
+| `npm run web` | Vite dev server for the web app (proxies `/api` and `/mcp` to port 4317, or to `BIF_API_URL`, e.g. `BIF_API_URL=http://127.0.0.1:4417 npm run web` for a second server). Run it alongside `npm start` |
 | `npm run build:web` | builds `web/dist`, which `npm start` serves at `/` |
 | `npm test` / `npm run typecheck` | tests (vitest) and type checks |
 | `npm run smoke` | real-CLI smoke test (spends a little real model usage) |
@@ -46,6 +46,7 @@ Environment overrides for `npm start`:
 | `BIF_CONFIG` | the config file path (default `bif.config.json` in the working directory) |
 | `BIF_DATA_DIR` | `dataDir` |
 | `PORT` | `server.port` |
+| `BIF_API_URL` | where `npm run web` sends `/api` and `/mcp` (default `http://127.0.0.1:4317`), for development only |
 
 `BIF_DATA_DIR` and `PORT` apply at runtime only. They are not written into `bif.config.json` when
 you save settings.

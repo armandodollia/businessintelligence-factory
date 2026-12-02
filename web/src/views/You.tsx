@@ -57,7 +57,7 @@ function Body({ v, u }: { v: UserPersonaView; u: U }) {
 
       {pending.length > 0 && (
         <section>
-          <h3>Proposed by the retro{v.lastRun ? ` of ${shortDate(v.lastRun.createdAt)}` : ''}</h3>
+          <h2>Proposed by the retro{v.lastRun ? ` of ${shortDate(v.lastRun.createdAt)}` : ''}</h2>
           {v.lastRun?.assumption && <p>Assumption: {v.lastRun.assumption}</p>}
           {pending.map((p) => (
             <ProposalCard key={p.id} p={p} c={u}>
@@ -68,7 +68,7 @@ function Body({ v, u }: { v: UserPersonaView; u: U }) {
       )}
 
       <section>
-        <h3>What the tool has seen you do</h3>
+        <h2>What the tool has seen you do</h2>
         <p>{statsLine(v.stats)}</p>
         <p className="small">{nextRetroLine(v.gate, pending.length > 0)}</p>
       </section>

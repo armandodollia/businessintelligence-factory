@@ -8,3 +8,6 @@ bif.config.json
 src/core/prompts/calibration/*.md
 # Desktop app: build output beside the shell's sources (the builds themselves go to dist/).
 desktop/dist/
+
+# macOS Finder metadata
+.DS_Store

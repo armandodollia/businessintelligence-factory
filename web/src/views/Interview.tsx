@@ -13,7 +13,6 @@ export function Interview({ wsId }: { wsId: string }) {
   return (
     <div className="split">
       <div className="main">
-        <h2>Interview</h2>
         {iv.error && <div className="error">{iv.error}</div>}
         <div className="transcript">
           {iv.turns.length === 0 && !iv.loading && (
@@ -42,15 +41,17 @@ export function Interview({ wsId }: { wsId: string }) {
         </div>
       </div>
       <aside>
-        <h3>Coverage</h3>
-        <ul className="plain">
+        <h2>Coverage</h2>
+        <ul className="coverage">
           {Object.entries(iv.coverage).map(([topic, done]) => (
             <li key={topic}>
-              {done ? '[x]' : '[ ]'} {topic.replace(/_/g, ' ')}
+              <span className={`mark mark-${done ? 'verified' : 'pending'}`} aria-hidden="true" />
+              {topic.replace(/_/g, ' ')}
+              <span className="visually-hidden">{done ? ' (covered)' : ' (not covered yet)'}</span>
             </li>
           ))}
         </ul>
-        <h3>Uploads (optional)</h3>
+        <h2>Uploads (optional)</h2>
         <p className="muted">KPI exports, financials, decks, PDFs. Stored locally as evidence.</p>
         <input
           type="file"

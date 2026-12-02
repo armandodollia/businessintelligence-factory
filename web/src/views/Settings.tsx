@@ -2,6 +2,7 @@ import { blockOnText, onUnavailableText, useCouncilOverview } from '../logic/cou
 import { shortDate } from '../logic/format.js';
 import { useConfigEditor } from '../logic/hooks.js';
 import type { CouncilOverview } from '../logic/types.js';
+import { Appearance } from './Appearance.js';
 import { ThisComputer } from './SetupCheck.js';
 
 export function Settings() {
@@ -9,15 +10,19 @@ export function Settings() {
   const council = useCouncilOverview(c.savedAt);
   return (
     <div>
-      <h2>Settings</h2>
+      <header className="page-head">
+        <h1>Settings</h1>
+        <p>Configuration, the setup check and how the app looks.</p>
+      </header>
       {/* First on the page: the setup check is what a new person needs, and the configuration below is long. */}
       <ThisComputer onApplied={() => void c.reload()} />
-      <h3>Configuration</h3>
+      <Appearance />
+      <h2>Configuration</h2>
       <p className="muted">Edits <code>bif.config.json</code> (providers, models, roles, loop, limits, browser, identity, action policy, scoring).</p>
       {c.error && <div className="error">{c.error}</div>}
       {c.loading && <div className="muted">loading…</div>}
       <p className="muted">
-        Priority weights and the persona weight are edited on each workspace's Strategy page; a scoring change saved here
+        Priority weights and the persona weight are edited on each workspace's Recommendations page; a scoring change saved here
         also rescores every workspace and is logged as a decision.
       </p>
       <textarea className="code" rows={30} spellCheck={false} value={c.text} onChange={(e) => c.setText(e.target.value)} />
@@ -32,7 +37,7 @@ export function Settings() {
         {c.savedAt && <span className="muted">saved {shortDate(c.savedAt)}</span>}
       </div>
       <section>
-        <h3>Review council</h3>
+        <h2>Review council</h2>
         {council.error && <div className="error">{council.error}</div>}
         {council.loaded && <CouncilSettings council={council.council} />}
       </section>

@@ -127,9 +127,9 @@ the new one. A rename onto the title of another of the task's recommendations is
 content of the submitted outputs and their evidence ids.
 
 Only verified findings feed recommendation synthesis (from any node of the same business tree). On
-the Findings & Evidence page you can include an unverified finding (or exclude a verified one) with
+the Findings page you can include an unverified finding (or exclude a verified one) with
 the "Use in recommendations" toggle. Likewise only verified recommendations and personas go to the
-persona panel ("Use in persona panel" toggle on the Strategy and Audience & Personas pages). Strategy
+persona panel ("Use in persona panel" toggle on the Recommendations and Personas pages). Recommendations
 flags unverified recommendations with the last reviewer's objections and hides failed ones unless you
 include them ("Show failed" lists them). The Competitors page, the review queue and the interviewer's
 drill-down use only verified (or included) competitors and hypotheses.
@@ -174,7 +174,7 @@ retrying refused actions. API: `GET /api/workspaces/:id/policy-events`.
 ## Scheduler and "What changed"
 
 Recurring jobs per workspace (cron) re-run phases. Each run is diffed against the previous run of the
-same phase and schedule, shown on the Research page. The diff lists:
+same phase and schedule, shown on the Runs & tasks page. The diff lists:
 
 - the facts the run replaced (old → new), retracted and confirmed (from its applied fact changes);
 - new findings (text matching only for facts saved as `new`);

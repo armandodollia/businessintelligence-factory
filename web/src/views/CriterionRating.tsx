@@ -1,4 +1,4 @@
-import { formatValue } from '../logic/format.js';
+import { criterionLabel, formatValue } from '../logic/format.js';
 import { useCriterionRating, type CriterionTarget } from '../logic/hooks.js';
 import type { Criteria, Rating, RatingTargetType } from '../logic/types.js';
 
@@ -9,7 +9,7 @@ export function CriterionRating({ onRated, ...target }: Props) {
   const r = useCriterionRating(target, onRated);
   return (
     <div className="crit">
-      <span className="crit-name">{target.criterion}</span>
+      <span className="crit-name">{criterionLabel(target.criterion)}</span>
       <span className="crit-value">{formatValue(target.agentValue)}</span>
       {r.mode === 'idle' && (
         <span className="crit-actions">
@@ -24,7 +24,7 @@ export function CriterionRating({ onRated, ...target }: Props) {
       {r.mode === 'disagreeing' && (
         <span className="crit-actions">
           <input
-            aria-label={`Your ${target.criterion}`}
+            aria-label={`Your ${criterionLabel(target.criterion)}`}
             className="crit-input"
             value={r.value}
             onChange={(e) => r.setValue(e.target.value)}

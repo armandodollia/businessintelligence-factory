@@ -169,12 +169,12 @@ redone, not only reviewed again.
 
 ## What you see
 
-Where a result shows its last review (Findings & Evidence, Strategy, Audience & Personas,
+Where a result shows its last review (Findings, Recommendations, Personas,
 Competitors), a council review says so and "Show the council" opens the table: members down, rounds
 across, each cell `7/10`, "no score", "unavailable" or "not waited for". Below it are the open issues
 with who raised each, the advice, the questions and the follow-ups.
 
-On the Research page every task a council reviewed has "Show the council" in its row, also a task
+On the Runs & tasks page every task a council reviewed has "Show the council" in its row, also a task
 that passed. In the list of review rounds a member's own review is labelled `council member: <name> (<lens>)`.
 
 | Route | Serves |

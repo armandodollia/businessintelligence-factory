@@ -83,7 +83,8 @@ describe('the Settings page: this computer', () => {
     const council = screen.getByRole('heading', { name: 'Review council' });
     expect(editor.compareDocumentPosition(council) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Nothing but the page's own heading is above it.
-    expect(s.previousElementSibling?.tagName).toBe('H2');
+    expect(s.previousElementSibling?.tagName).toBe('HEADER');
+    expect(s.previousElementSibling?.querySelector('h1')?.textContent).toBe('Settings');
   });
 
   it('shows each agent CLI: installed or not and where, its version, signed in or not, and what to do', async () => {

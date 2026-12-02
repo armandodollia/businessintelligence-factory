@@ -1,15 +1,15 @@
 import { useState } from 'react';
 import { shortDate } from '../logic/format.js';
 import { auditLabel, modelLabel, useAudits, useExperimentComparison, useExperiments } from '../logic/experiments.js';
-import { isWithheld, WITHHELD_TEXT } from '../logic/stakeholders.js';
+import { isWithheld } from '../logic/stakeholders.js';
 import { formatRate } from '../logic/usage.js';
 import { PlantedDefects } from './PlantedDefects.js'; // planted-defect audits
+import { Withheld } from './Withheld.js';
 
 /** Learning loop WP-F: reviewer audits and A/B experiments (minimal views). */
 export function Experiments({ wsId }: { wsId: string }) {
   return (
     <div>
-      <h2>Audits &amp; experiments</h2>
       <Audits wsId={wsId} />
       <PlantedDefects wsId={wsId} />
       <ExperimentsSection wsId={wsId} />
@@ -24,7 +24,7 @@ function Audits({ wsId }: { wsId: string }) {
   const s = a.view?.summary;
   return (
     <section>
-      <h3>Reviewer audits</h3>
+      <h2>Reviewer audits</h2>
       <p className="muted">
         A different model re-reviews recently verified tasks of this business with the reviewer&apos;s own context. A miss (the auditor
         fails work the reviewer passed) is logged as a weak review. Audits never change a task.
@@ -39,7 +39,7 @@ function Audits({ wsId }: { wsId: string }) {
       <div className="row">
         <label>
           Tasks{' '}
-          <input type="number" min={1} max={50} value={n} onChange={(e) => setN(e.target.value)} style={{ width: '4em' }} />
+          <input type="number" min={1} max={50} value={n} onChange={(e) => setN(e.target.value)} className="narrow" />
         </label>
         <button disabled={a.busy} onClick={() => void a.runAudit(Number(n) || 5)}>
           Audit now
@@ -72,7 +72,7 @@ function Audits({ wsId }: { wsId: string }) {
                 <td>{x.auditScore ?? '—'}</td>
                 <td>
                   {/* Stakeholder design §7: an audit of own-stakeholder research while a stakeholder is hidden. */}
-                  {isWithheld(x) ? <span className="muted">{WITHHELD_TEXT}</span> : auditLabel(x)}
+                  {isWithheld(x) ? <Withheld /> : auditLabel(x)}
                   {!isWithheld(x) && x.verdict === 'miss' && x.auditIssues.length > 0 && (
                     <ul className="small">
                       {x.auditIssues.map((i, k) => (
@@ -88,7 +88,7 @@ function Audits({ wsId }: { wsId: string }) {
           </tbody>
         </table>
       )}
-      <h4>Audit schedules</h4>
+      <h3>Audit schedules</h3>
       {a.view?.schedules.map((sc) => (
         <div key={sc.id} className="row">
           <code>{sc.cron}</code> · {sc.n} tasks · {sc.enabled ? 'on' : 'off'}
@@ -139,7 +139,7 @@ function ExperimentsSection({ wsId }: { wsId: string }) {
   );
   return (
     <section>
-      <h3>Experiments</h3>
+      <h2>Experiments</h2>
       <p className="muted">
         Runs a finished task again under arm A and arm B (worker model and/or prompt version) through the normal review loop, with
         lessons off. Experiment results are kept apart: they add nothing to findings or metrics. Tasks that use the browser are off
@@ -164,7 +164,7 @@ function ExperimentsSection({ wsId }: { wsId: string }) {
         </label>{' '}
         <label>
           Repeats{' '}
-          <input type="number" min={1} max={5} value={f.repeats} onChange={(e) => x.setForm({ ...f, repeats: e.target.value })} style={{ width: '4em' }} />
+          <input type="number" min={1} max={5} value={f.repeats} onChange={(e) => x.setForm({ ...f, repeats: e.target.value })} className="narrow" />
         </label>
         {x.browserWarning && (
           <div className="warning">
@@ -212,9 +212,9 @@ function Comparison({ id }: { id: string }) {
   const { experiment, arms } = c.comparison;
   return (
     <div className="card">
-      <h4>
+      <h3>
         {experiment.name ?? experiment.id} <span className="muted small">({experiment.status})</span>
-      </h4>
+      </h3>
       {experiment.failureReason && <div className="error">{experiment.failureReason}</div>}
       <table>
         <thead>

@@ -74,7 +74,7 @@ export function Card({
       {former ? (
         <>
           <section aria-label={`combined profile of ${v.id}`}>
-            <h4>Combined</h4>
+            <h3>Combined</h3>
             <ProfileTable profile={v.profile} basis />
           </section>
           <Layers v={v} p={position} />
@@ -93,7 +93,7 @@ function Statements({ wsId, personaId }: { wsId: string; personaId: string }) {
   const st = useStakeholderStatements(wsId, personaId);
   return (
     <section aria-label={`what you have told the tool about ${personaId}`}>
-      <h4>What you have told the tool</h4>
+      <h3>What you have told the tool</h3>
       {st.error && <div className="error">{st.error}</div>}
       {st.actionError && <div className="error">{st.actionError}</div>}
       {!st.loading && st.statements.length === 0 && <p className="small muted">Nothing yet.</p>}

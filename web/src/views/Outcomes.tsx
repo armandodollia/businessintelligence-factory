@@ -5,7 +5,7 @@ export function OutcomesTable({ wsId }: { wsId: string }) {
   const o = useOutcomes(wsId);
   return (
     <section>
-      <h3>Decision outcomes</h3>
+      <h2>Decision outcomes</h2>
       <p className="muted">
         How agent decisions turned out later: review results, superseded outputs, scheduled re-runs, review disputes and your
         overrides.

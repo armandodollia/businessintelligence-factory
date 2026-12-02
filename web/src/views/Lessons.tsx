@@ -3,7 +3,7 @@ import { usePersonaLearning } from '../logic/hooks.js';
 import { ACTION_LABELS, acceptEffect, effectVerdict, pctText, useLessons, type LessonProposal } from '../logic/lessons.js';
 import { waitingText } from '../logic/personaLearning.js';
 import { aboutYouText } from '../logic/userPersona.js';
-import { workspaceHref } from '../logic/router.js';
+import { pageInfo, workspaceHref } from '../logic/router.js';
 
 /**
  * Learning loop WP-E: lessons of this business tree. Proposals (rules from recurring signals, edits from
@@ -16,7 +16,6 @@ export function Lessons({ wsId }: { wsId: string }) {
   const s = l.page?.settings;
   return (
     <div>
-      <h2>Lessons</h2>
       <p className="muted">
         Rules learned from review issues, outcomes, failures, policy denials, your feedback and knowledge-store signals, per role, for this
         whole business. Nothing reaches a prompt until you accept it.
@@ -42,15 +41,15 @@ export function Lessons({ wsId }: { wsId: string }) {
       {l.notice && <div className="muted">{l.notice}</div>}
 
       <section>
-        <h3>Waiting for you ({l.pending.length})</h3>
+        <h2>Waiting for you ({l.pending.length})</h2>
         {personaLearning.pending - personaLearning.pendingUser > 0 && (
           <p>
-            <a href={workspaceHref(wsId, 'personas')}>{waitingText(personaLearning.pending - personaLearning.pendingUser)}</a> on Audience &amp; Personas.
+            <a href={workspaceHref(wsId, 'personas')}>{waitingText(personaLearning.pending - personaLearning.pendingUser)}</a> on {pageInfo('personas').label}.
           </p>
         )}
         {personaLearning.pendingUser > 0 && (
           <p>
-            <a href={workspaceHref(wsId, 'you')}>{aboutYouText(personaLearning.pendingUser)}</a> on You.
+            <a href={workspaceHref(wsId, 'you')}>{aboutYouText(personaLearning.pendingUser)}</a> on {pageInfo('you').label}.
           </p>
         )}
         {l.page && l.pending.length === 0 && <p className="muted">No proposals.</p>}
@@ -60,7 +59,7 @@ export function Lessons({ wsId }: { wsId: string }) {
       </section>
 
       <section>
-        <h3>Active rules</h3>
+        <h2>Active rules</h2>
         {l.page && l.page.roles.length > 0 && (
           <p className="small muted">{l.page.roles.map((r) => `${r.role}: ${r.active}/${r.cap} active, ${r.pending} pending`).join(' · ')}</p>
         )}
@@ -119,7 +118,7 @@ export function Lessons({ wsId }: { wsId: string }) {
 
       {l.past.length > 0 && (
         <section>
-          <h3>Past rules</h3>
+          <h2>Past rules</h2>
           {l.past.map(({ rule }) => (
             <div key={rule.id} className="small">
               <span className="tag">{rule.status}</span>
@@ -131,7 +130,7 @@ export function Lessons({ wsId }: { wsId: string }) {
       )}
 
       <section>
-        <h3>Retros</h3>
+        <h2>Retros</h2>
         {l.page && l.page.retros.length === 0 && <p className="muted">No retro yet.</p>}
         {l.page?.retros.map((r) => (
           <div key={r.id} className="card">
@@ -147,7 +146,7 @@ export function Lessons({ wsId }: { wsId: string }) {
 
       {l.decided.length > 0 && (
         <section>
-          <h3>Decided proposals</h3>
+          <h2>Decided proposals</h2>
           {l.decided.map((p) => (
             <div key={p.id} className="small feedback">
               <span className="tag">{p.status}</span>

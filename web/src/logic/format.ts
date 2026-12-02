@@ -136,3 +136,6 @@ export function decisionCriteria(d: Pick<Decision, 'payload'> & Partial<Pick<Dec
   if (d.kind === 'pushback') out.pushback = 1;
   return out;
 }
+
+/** A criterion key in words: `timeToValue` → "time to value". The key stays the id everywhere else. */
+export const criterionLabel = (key: string): string => key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();

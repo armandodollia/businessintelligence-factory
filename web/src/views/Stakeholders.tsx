@@ -37,7 +37,6 @@ export function Stakeholders({ wsId }: { wsId: string }) {
   );
   return (
     <div>
-      <h2>Stakeholders</h2>
       <p className="muted">
         The people, teams and systems this part of the business depends on, as personas built from evidence and from what you
         tell the tool. Their reads of recommendations are <b>simulated</b>.
@@ -57,13 +56,13 @@ export function Stakeholders({ wsId }: { wsId: string }) {
       {s.open.map((v) => card(v))}
       {competitors.map((c) => (
         <section key={c.competitorId} aria-label={`stakeholders of ${c.name}`}>
-          <h3>{c.name}</h3>
+          <h2>{c.name}</h2>
           {c.open.map((v) => card(v, c.competitorId))}
         </section>
       ))}
       {s.former.length > 0 && (
         <section aria-label="former stakeholders">
-          <h3>Former stakeholders</h3>
+          <h2>Former stakeholders</h2>
           {s.former.map((v) => card(v))}
         </section>
       )}

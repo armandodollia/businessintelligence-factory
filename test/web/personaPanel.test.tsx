@@ -102,19 +102,21 @@ const rec = (extra: Partial<RecommendationView>): RecommendationView => ({
 });
 
 let recs: RecommendationView[] = [];
+let personas: unknown[] = [];
 
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string) => {
       const path = new URL(String(input), 'http://localhost').pathname;
-      const body = path === '/api/workspaces/ws_1/recommendations' ? recs : path === '/api/config' ? { scoring: { personaWeight: 0, weights: {} } } : path.endsWith('/calibration') ? { byCriterion: [] } : [];
+      const body = path === '/api/workspaces/ws_1/recommendations' ? recs : path === '/api/workspaces/ws_1/personas' ? personas : path === '/api/config' ? { scoring: { personaWeight: 0, weights: {} } } : path.endsWith('/calibration') ? { byCriterion: [] } : [];
       return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     }),
   );
   vi.stubGlobal('EventSource', class { addEventListener() {} removeEventListener() {} close() {} });
 });
 afterEach(() => {
+  personas = [];
   cleanup();
   resetRatingIndexes();
   vi.unstubAllGlobals();
@@ -132,13 +134,13 @@ describe('Strategy: persona feedback with no panel', () => {
   it('is shown exactly as before: the persona, its scores to rate, its concerns and its reasoning', async () => {
     recs = [rec({ personaFeedback: [LEGACY] })];
     const { container } = render(<Strategy wsId="ws_1" />);
-    await screen.findByText('Raise prices');
-    const cell = container.querySelector('td.simulated')!;
+    await screen.findByRole('heading', { name: 'Raise prices' });
+    const cell = container.querySelector('.persona-reactions')!;
     expect(cell.querySelector('section')).toBeNull();
     const blocks = cell.querySelectorAll('.feedback');
     expect(blocks).toHaveLength(1);
     expect(markupOf(blocks[0]!)).toBe(
-      '<div><span class="tag">simulated</span> <b>ps_1</b></div>' +
+      '<div><span class="tag simulated">simulated</span> <b>ps_1</b></div>' +
         '<ul class="small"><li>price</li></ul>' +
         '<details><summary>reasoning</summary><p class="small">r</p><p class="small muted">Would change mind: w</p></details>',
     );
@@ -146,11 +148,19 @@ describe('Strategy: persona feedback with no panel', () => {
     expect(cell.textContent).not.toMatch(NEW_WORDS);
   });
 
+  it('names each persona by its segment, with its id beside it', async () => {
+    personas = [{ id: 'ps_1', workspaceId: 'ws_1', slug: 'pro', segment: 'Working pros', profile: {}, agentMdPath: 'p', version: 1, createdAt: T, status: 'verified' }];
+    recs = [rec({ personaFeedback: [LEGACY] })];
+    const { container } = render(<Strategy wsId="ws_1" />);
+    expect(await screen.findByText('Working pros')).toBeTruthy();
+    expect(container.querySelector('.persona-reactions .feedback')!.textContent).toMatch(/Working pros ps_1/);
+  });
+
   it('says so when there is no feedback', async () => {
     recs = [rec({})];
     const { container } = render(<Strategy wsId="ws_1" />);
-    await screen.findByText('Raise prices');
-    const cell = container.querySelector('td.simulated')!;
+    await screen.findByRole('heading', { name: 'Raise prices' });
+    const cell = container.querySelector('.persona-reactions')!;
     expect(cell.textContent).toBe('no persona feedback');
   });
 });
@@ -331,7 +341,10 @@ describe('Strategy: the persona panel of a recommendation', () => {
     const first = within(await panelOf()).getByText('General reader (no persona)').closest('details')!;
     expect(first.textContent).toContain('Unavailable (round 1): run failed: exit 1. Runs on claude sonnet; no other model was tried.');
     expect(within(first).queryByText('simulated')).toBeNull();
-    const second = within(screen.getByRole('region', { name: 'persona panel of rec_2' })).getByText('General reader (no persona)').closest('details')!;
+    // One recommendation is shown at a time: the second is opened by its link (#/w/ws_1/strategy/rec_2).
+    cleanup();
+    render(<Strategy wsId="ws_1" selected="rec_2" />);
+    const second = within(await screen.findByRole('region', { name: 'persona panel of rec_2' })).getByText('General reader (no persona)').closest('details')!;
     expect(second.textContent).toContain('Round limit reached: it has not read the text as it is now (its last read was round 2).');
     expect(within(second).getByText('The length of the pilot is not given')).toBeTruthy();
   });

@@ -6,7 +6,7 @@ export function FeedbackLog({ wsId }: { wsId: string }) {
   const log = useFeedbackLog(wsId);
   return (
     <section>
-      <h3>Your feedback</h3>
+      <h2>Your feedback</h2>
       <p className="muted">
         Every override, edit, correction, answer and approval you made, with the agent run and prompt version it applied to.
       </p>

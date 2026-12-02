@@ -47,7 +47,7 @@ flowchart LR
 
 | Part | Code | What it does |
 |---|---|---|
-| Web app | `web/src/` (`views/`, `logic/`) | React pages per workspace: Business map, Interview, Audience & Personas, Stakeholders, Research, Findings & Evidence, Competitors, Flows, Strategy, Review queue, Decision log, Schedule, Usage & prompts, Knowledge, Lessons, Audits & experiments, Metrics, You; plus the workspace list and Settings. Built to `web/dist` |
+| Web app | `web/src/` (`views/`, `logic/`) | React pages per workspace in five groups (Answer: Recommendations. Evidence: Findings, Competitors, Flows, Personas, Stakeholders, Knowledge. Your review: Review queue, Decision log, Lessons, About you. Research: Interview, Runs & tasks, Schedule, Business map. System: Usage & prompts, Metrics, Audits & experiments), plus the workspace list, Settings and Send feedback ([ui/information-architecture.md](ui/information-architecture.md)). Styles read one runtime theme file ([ui/theming.md](ui/theming.md)). Built to `web/dist` |
 | Server entry | `src/api/main.ts` | loads config, opens the store, builds the harness and the app, listens on 127.0.0.1, resumes interrupted work, starts the scheduler, the escalation service and the extraction and OCR queues |
 | HTTP API | `src/api/routes.ts` and `src/api/*Routes.ts` | Hono routes under `/api`; host, origin and content-type checks; serves `web/dist` at `/` and artifacts |
 | Live events | `src/api/sse.ts`, `src/core/events.ts` | an in-process event bus, streamed to the web app as server-sent events |

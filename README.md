@@ -104,21 +104,28 @@ never the ones that check it.
 
 ## Where you work in the app
 
-| Page | What you do there |
-|---|---|
-| Business map | see the parts of the business and accept or reject suggested parts |
-| Interview | describe the business and upload files |
-| Research | start research, follow tasks and see what changed since the last run |
-| Findings & Evidence | read findings with their evidence; choose which ones recommendations may use |
-| Competitors, Flows | compare competitors and the rankings of their journeys |
-| Audience & Personas, Stakeholders | read the personas; answer the stakeholder questions |
-| Strategy | read recommendations, their priority and the simulated reactions; change the weights |
-| Review queue, Decision log | rate what the agents produced, and items whose evidence changed; see every decision and your feedback |
-| Lessons, You | accept or reject what BIF proposes to learn |
-| Usage & prompts, Metrics | see cost, quality trends and the instructions each agent ran with |
-| Schedule, Knowledge, Audits & experiments | repeat research on a schedule; search everything BIF knows; re-check reviews, compare versions and see planted defects |
+A workspace opens on its recommendations. The pages sit in five groups in the rail on the left (a
+**Menu** on a small screen). [docs/ui/information-architecture.md](docs/ui/information-architecture.md)
+explains the layout.
 
-A "Waiting on you" banner appears when an agent needs an approval, a login or an answer.
+| Group | Page | What you do there |
+|---|---|---|
+| Answer | Recommendations | read the ranked recommendations, why each ranks where it does, its evidence trail (finding by finding to the screenshots and pages) and the simulated reactions, and change the weights |
+| Evidence | Findings | read findings with their evidence and choose which ones recommendations may use |
+| | Competitors, Flows | compare competitors and the rankings of their journeys |
+| | Personas, Stakeholders | read the personas and answer the stakeholder questions |
+| | Knowledge | search everything BIF knows |
+| Your review | Review queue, Decision log | rate what the agents produced, and items whose evidence changed, and see every decision and your feedback |
+| | Lessons, About you | accept or reject what BIF proposes to learn |
+| Research | Interview | describe the business and upload files |
+| | Runs & tasks | start research, follow tasks and see what changed since the last run |
+| | Schedule, Business map | repeat research on a schedule, see the parts of the business and accept or reject suggested parts |
+| System | Usage & prompts, Metrics, Audits & experiments | see cost, quality trends and the instructions each agent ran with, re-check reviews, compare versions and see planted defects |
+
+A "Waiting on you" banner appears when an agent needs an approval, a login or an answer, with its count in
+the rail. The legend at the foot of the rail explains every marking (verified, unverified, simulated,
+withheld and the rest). Settings → Appearance switches the theme and light or dark mode
+([docs/ui/theming.md](docs/ui/theming.md)).
 
 ## Words used in this README
 

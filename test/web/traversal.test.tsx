@@ -118,9 +118,16 @@ describe('recommendation → findings', () => {
     window.location.hash = '#/w/ws_1/strategy';
     render(<App />);
     expect(await screen.findByText(/claim f1/)).toBeTruthy();
+    // The evidence is one click away: it is read when its disclosure opens.
+    expect(screen.queryByText('Pricing page')).toBeNull();
+    await act(async () => screen.getByText('Evidence (1)').click());
     expect(await screen.findByText('Pricing page')).toBeTruthy();
     expect(screen.getByText('priority')).toBeTruthy();
-    expect(screen.getByText('3.50')).toBeTruthy();
+    // The priority figure shows in the ranked list and beside its rating.
+    expect(screen.getAllByText('3.50')).toHaveLength(2);
+    // Each waypoint of the trail links to its finding and to the task that found it.
+    expect(screen.getByRole('link', { name: /^finding: / }).getAttribute('href')).toBe('#/w/ws_1/findings/f1');
+    expect(screen.getByRole('link', { name: /^task that found / }).getAttribute('href')).toBe('#/w/ws_1/research/r/tsk_1');
   });
 });
 

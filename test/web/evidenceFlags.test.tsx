@@ -280,12 +280,12 @@ describe('after a re-synthesis', () => {
     expect(await screen.findByText('Re-synthesized from "Lower the Pro price"')).toBeTruthy();
   });
 
-  it('a resolved flag links to the page that shows what replaced the item (the page reads no item id), once', async () => {
+  it('a resolved flag links to the recommendation that replaced the item, once', async () => {
     routes[`GET /api/workspaces/ws_1/recommendations`] = () => ({ body: [rec('rec_1', 'Lower the Pro price')] });
     routes[`GET ${BASE}`] = () => ({ body: { flags: [resolved(['rec_2', 'rec_3'])] } });
     await act(async () => void render(<Strategy wsId="ws_1" />));
     expect(await screen.findByText('Re-synthesized: revised')).toBeTruthy();
-    expect(screen.getAllByRole('link', { name: /what replaced it/ }).map((a) => a.getAttribute('href'))).toEqual(['#/w/ws_1/strategy']);
+    expect(screen.getAllByRole('link', { name: /what replaced it/ }).map((a) => a.getAttribute('href'))).toEqual(['#/w/ws_1/strategy/rec_2']);
   });
 
   it('a flag resolved more than seven days ago shows no badge, on the old item or the new one (council round 6, ui/F11)', async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { needsReviewFlag, resetRatingIndexes, shownInStrategy, usedInPanel, usedInSynthesis } from '../../web/src/logic/hooks.js';
 import { App } from '../../web/src/views/App.js';
@@ -82,25 +82,37 @@ describe('Strategy review state', () => {
     });
     window.location.hash = '#/w/ws_1/strategy';
     render(<App />);
-    expect(await screen.findByText('Title rc_unv')).toBeTruthy();
-    expect(screen.getByText('Title rc_ok')).toBeTruthy();
-    expect(screen.queryByText('Title rc_failed')).toBeNull();
-    expect(screen.queryByText('Title rc_sup')).toBeNull();
+    const list = await screen.findByRole('navigation', { name: 'Recommendations by priority' });
+    expect(await within(list).findByText('Title rc_unv')).toBeTruthy();
+    expect(within(list).getByText('Title rc_ok')).toBeTruthy();
+    expect(screen.queryAllByText('Title rc_failed')).toHaveLength(0);
+    expect(screen.queryAllByText('Title rc_sup')).toHaveLength(0);
     expect(screen.getByText(/2 recommendations hidden/)).toBeTruthy();
-    expect(screen.getByText('6/10')).toBeTruthy();
-    expect(screen.getByText(/UPSIDE_NOT_SUPPORTED/)).toBeTruthy();
-    // Cross-node finding is resolved and tagged with its source node.
-    expect(await screen.findByText(/PARENT_CLAIM/)).toBeTruthy();
-    expect(screen.getByText('from ws_root')).toBeTruthy();
-    expect(calls.some((c) => c.path === '/api/workspaces/ws_1/findings' && c.search === '?scope=tree')).toBe(true);
 
-    const box = screen.getByLabelText('use rc_unv in persona panel') as HTMLInputElement;
+    // The unverified one, opened from the list: its last review with the objection, and the panel override.
+    await act(async () => {
+      window.location.hash = '#/w/ws_1/strategy/rc_unv';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    const unv = await screen.findByRole('article', { name: 'Title rc_unv' });
+    expect(within(unv).getByText('6/10')).toBeTruthy();
+    expect(within(unv).getByText(/UPSIDE_NOT_SUPPORTED/)).toBeTruthy();
+    const box = within(unv).getByLabelText('use rc_unv in persona panel') as HTMLInputElement;
     expect(box.checked).toBe(false);
     await act(async () => {
       box.click();
     });
     expect(calls.find((c) => c.path === '/api/recommendations/rc_unv/include')?.body).toEqual({ include: true });
     await waitFor(() => expect((screen.getByLabelText('use rc_unv in persona panel') as HTMLInputElement).checked).toBe(true));
+
+    // The verified one: its cross-node finding is resolved and tagged with its source node.
+    await act(async () => {
+      window.location.hash = '#/w/ws_1/strategy/rc_ok';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(await screen.findByText(/PARENT_CLAIM/)).toBeTruthy();
+    expect(screen.getByText('from ws_root')).toBeTruthy();
+    expect(calls.some((c) => c.path === '/api/workspaces/ws_1/findings' && c.search === '?scope=tree')).toBe(true);
   });
 });
 
@@ -116,14 +128,19 @@ describe('hidden failed recommendations and unused competitors', () => {
     routes['POST /api/recommendations/rc_failed/include'] = () => ({ body: rec('rc_failed') });
     window.location.hash = '#/w/ws_1/strategy';
     render(<App />);
-    expect(await screen.findByText('Title rc_ok')).toBeTruthy();
-    expect(screen.queryByText('Title rc_failed')).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Title rc_ok' })).toBeTruthy();
+    expect(screen.queryAllByText('Title rc_failed')).toHaveLength(0);
     await act(async () => {
       (screen.getByLabelText('show hidden recommendations') as HTMLInputElement).click();
     });
-    expect(screen.getByText('Title rc_failed')).toBeTruthy();
-    expect(screen.getByText(/FAILED_OBJECTION/)).toBeTruthy();
-    expect(screen.queryByText('Title rc_sup')).toBeNull();
+    const hidden = screen.getByRole('region', { name: 'Failed review (hidden)' });
+    expect(within(hidden).getByText('Title rc_failed')).toBeTruthy();
+    await act(async () => {
+      window.location.hash = '#/w/ws_1/strategy/rc_failed';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(await screen.findByText(/FAILED_OBJECTION/)).toBeTruthy();
+    expect(screen.queryAllByText('Title rc_sup')).toHaveLength(0);
     await act(async () => {
       (screen.getByLabelText('use rc_failed in persona panel') as HTMLInputElement).click();
     });

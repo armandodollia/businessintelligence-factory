@@ -14,7 +14,7 @@ export function ThisComputer({ onApplied }: { onApplied?: () => void }) {
   const info = s.info;
   return (
     <section>
-      <h3>This computer</h3>
+      <h2>This computer</h2>
       {s.error && <div className="error">{s.error}</div>}
       {!info && s.busy === 'check' && <div className="muted">checking…</div>}
       {info && (

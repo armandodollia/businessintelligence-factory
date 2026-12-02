@@ -1,0 +1,4 @@
+{
+  "default": "survey",
+  "themes": ["survey", "slate"]
+}

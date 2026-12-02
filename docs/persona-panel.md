@@ -154,7 +154,7 @@ sentence.
 
 ## What you see
 
-On the Strategy page, in the Simulated column of a recommendation, each persona shows:
+On the Recommendations page, under "Simulated reactions" of the chosen recommendation, each persona shows:
 
 - its round and its seat ("Runs on");
 - its scores, to rate as before;

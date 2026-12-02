@@ -26,7 +26,7 @@ A stakeholder is a persona of kind `stakeholder` with:
   `risk_tolerance`, `dependencies`, `known_positions`, `objections`, `information_needs`,
   `communication_style`, `influence`), each with a value, a confidence and evidence.
 
-Segment personas are unaffected: the persona panel, flow verdicts, the Audience & Personas page and
+Segment personas are unaffected: the persona panel, flow verdicts, the Personas page and
 persona ratings read segment personas only.
 
 ## How they are built

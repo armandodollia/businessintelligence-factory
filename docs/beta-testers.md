@@ -130,7 +130,7 @@ Settings and give it the roles. The line under the table says so.
 2. Open **Interview** and answer the questions about the business.
 3. Open **Research** and start a research run. This is the part that takes a long time and uses
    your AI subscription.
-4. While it runs, look at **Findings & Evidence**, **Competitors** and **Strategy** as results
+4. While it runs, look at **Recommendations**, **Findings** and **Competitors** as results
    come in.
 5. Rate what you see. Accept or reject findings and recommendations, and say why. Your reasons are
    the most useful thing you can give us.

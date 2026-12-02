@@ -1,3 +1,4 @@
+import type React from 'react';
 import { orderAsTree, shortDate, toggle, workspaceLabel } from '../logic/format.js';
 import { useForm, useWorkspaces } from '../logic/hooks.js';
 import { workspaceHref } from '../logic/router.js';
@@ -32,13 +33,16 @@ export function Workspaces() {
 
   return (
     <div>
-      <h2>Workspaces</h2>
+      <header className="page-head">
+        <h1>Workspaces</h1>
+        <p>Each business, or part of one, and where to start a new one.</p>
+      </header>
       {error && <div className="error">{error}</div>}
       {loading && <div className="muted">loading…</div>}
       {!loading && workspaces.length === 0 && <p className="muted">No workspaces yet.</p>}
       <ul className="tree">
         {orderAsTree(workspaces).map(({ workspace: w, depth }) => (
-          <li key={w.id} style={{ paddingLeft: `${depth * 1.5}em` }}>
+          <li key={w.id} className="indent" style={{ '--depth': depth } as React.CSSProperties}>
             <a href={workspaceHref(w.id)}>{workspaceLabel(w)}</a>{' '}
             <span className="muted">
               {w.sector} · {shortDate(w.createdAt)}
@@ -49,7 +53,7 @@ export function Workspaces() {
         ))}
       </ul>
 
-      <h3>New workspace</h3>
+      <h2>New workspace</h2>
       <div className="form">
         <label>
           Name <input value={v.name} onChange={(e) => form.set('name', e.target.value)} />

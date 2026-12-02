@@ -17,7 +17,7 @@ export function PlantedDefects({ wsId }: { wsId: string }) {
   const s = p.view?.summary;
   return (
     <section>
-      <h3>Planted defects</h3>
+      <h2>Planted defects</h2>
       <p className="muted">
         A known defect (a changed figure, a dropped qualifier, a wrong citation…) is planted into a copy of work that already passed review, and
         the reviewer reviews the copy again. The share it catches is its catch rate. Plants never change the research, and what a plant
@@ -33,7 +33,7 @@ export function PlantedDefects({ wsId }: { wsId: string }) {
       <div className="row">
         <label>
           Plants{' '}
-          <input type="number" min={1} max={s?.maxPerRequest ?? 10} value={n} onChange={(e) => setN(e.target.value)} style={{ width: '4em' }} />
+          <input type="number" min={1} max={s?.maxPerRequest ?? 10} value={n} onChange={(e) => setN(e.target.value)} className="narrow" />
         </label>
         <button disabled={p.busy} onClick={() => void p.runNow(Number(n) || 1)}>
           Run now
@@ -144,7 +144,7 @@ export function ReviewerCatchRate({ wsId, since, until }: { wsId: string; since:
   const t = useCatchRates(wsId, { since, until });
   return (
     <section data-testid="reviewer-catch-rate">
-      <h3>Reviewer catch rate</h3>
+      <h2>Reviewer catch rate</h2>
       <p className="muted small">
         Share of planted defects a reviewer failed and located.
         {t.loaded && <> Reviewer-audit miss rate in the same window: {formatRate(t.miss.rate)} (n={t.miss.n}).</>}

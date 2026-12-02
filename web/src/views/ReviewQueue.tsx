@@ -6,7 +6,6 @@ export function ReviewQueue({ wsId }: { wsId: string }) {
   const q = useReviewQueue(wsId);
   return (
     <div>
-      <h2>Review queue</h2>
       <EvidenceChangedSection wsId={wsId} />
       <p className="muted">Items with criteria you haven't rated yet. Rated criteria drop off the queue.</p>
       {q.error && <div className="error">{q.error}</div>}

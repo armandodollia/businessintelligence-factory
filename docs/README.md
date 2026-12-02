@@ -28,6 +28,10 @@ Technical documentation for engineers working on the Business Intelligence Facto
 | [feedback-bundle.md](feedback-bundle.md) | the feedback file a tester saves: sections, levels, what is removed, the reader |
 | [beta-testers.md](beta-testers.md) | the guide for beta testers (written for people who are not developers) |
 | [known-limitations.md](known-limitations.md) | what does not work yet or has a known gap |
+| [ui/information-architecture.md](ui/information-architecture.md) | the web app's navigation: groups, page names, the answer page, markings, before and after |
+| [ui/flows.md](ui/flows.md) | every page, control, write, state and owner journey of the web app |
+| [ui/theming.md](ui/theming.md) | the theme files: switch, change or add a theme, and the rule that no colour or size lives in code |
+| [../DESIGN.md](../DESIGN.md), [../PRODUCT.md](../PRODUCT.md) | the web app's design system and the product facts it rests on |
 
 ## Results and history
 

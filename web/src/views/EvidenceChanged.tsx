@@ -116,7 +116,7 @@ export function EvidencePanel({ ef, wsId, flags }: { ef: EvidenceFlagsState; wsI
         Why (optional){' '}
         <input aria-label="reason" value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
       </label>
-      {/* The buttons wrap: a "Still holds" label names its fact and cause, and the Strategy cell is 320px wide. */}
+      {/* The buttons wrap: a "Still holds" label names its fact and cause, and the panel can sit in a narrow column. */}
       <div className="row wrap">
         {actionsOf(open).map(({ key, flag, label }) => (
           <button
@@ -157,7 +157,7 @@ export function EvidenceChangedSection({ wsId }: { wsId: string }) {
   const heading = sectionHeading(items.length);
   return (
     <section className="evidence-changed">
-      <h3>{heading.title}</h3>
+      <h2>{heading.title}</h2>
       <p className="muted small">{heading.note}</p>
       {items.map((flags) => {
         const first = flags[0]!;
